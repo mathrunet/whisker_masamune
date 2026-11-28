@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.8
 
 - **NEW** `examples/kiwame_sample` is now the template of new apps: whisker 0.19 with the workspace's `[patch.crates-io]` lines (plus `whisker-cng`), the standard layout (`boot`, `router`, `backend`, `i18n` with `localize!`, `theme`, `assets`, `fixtures`, `pages/`, `widgets/`, `models/`, `controllers/`), `env/prod.env`, `scripts/whisker-fork.sh`, `rust-analyzer.toml` and a README listing the placeholders to replace. CI builds it.
 
