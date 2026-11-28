@@ -1,8 +1,12 @@
-# Minimal Whisker app for Kiwame's Maestro E2E flow: a test flavor with runtime adapters and
-# accessibility identifiers on every control. Kept out of the whisker_masamune workspace.
+# Kiwame app template (and the minimal app of Kiwame's Maestro E2E flow): a test flavor with
+# runtime adapters and accessibility identifiers on every control. Kept out of the
+# whisker_masamune workspace. See README.md for the placeholders to replace in a new app.
 [workspace]
+members = ["."]
+resolver = "2"
 
 [package]
+# Placeholder: crate name (snake_case).
 name = "kiwame_sample"
 version = "0.1.0"
 edition = "2024"
@@ -23,15 +27,24 @@ bench = false
 whisker-config = ["whisker-cng/generate"]
 
 [dependencies]
-whisker = { version = "0.16", features = ["tokio"] }
-whisker-cng = { version = "0.16.0", default-features = false }
+whisker = { version = "0.19", features = ["tokio"] }
+whisker-cng = { version = "0.19.0", default-features = false }
 whisker-router = "0.14"
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-adapter = { path = "../../packages/masamune-whisker-adapter" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-ai-debugger = { path = "../../packages/masamune-whisker-ai-debugger" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-appearance = { path = "../../packages/masamune-whisker-appearance" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-boot = { path = "../../packages/masamune-whisker-boot" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-functions = { path = "../../packages/masamune-whisker-functions" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
+masamune-whisker-localize = { path = "../../packages/masamune-whisker-localize" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-logger = { path = "../../packages/masamune-whisker-logger" }
+# In an app: { git = "https://github.com/mathrunet/whisker_masamune", tag = "vX.Y.Z" }
 masamune-whisker-ui = { path = "../../packages/masamune-whisker-ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -41,8 +54,14 @@ log = "0.4"
 tokio = { version = "1", features = ["rt", "macros"] }
 
 # Every whisker crate comes from the mathrunet/whisker fork main (checked by
-# `../../scripts/whisker-fork.sh check`). Keep the source string identical on every line.
+# `scripts/whisker-fork.sh check`). Keep the source string identical on every line.
+# Same lines as the whisker_masamune workspace plus whisker-cng (used only by apps): the patches
+# of a dependency do not apply, so every whisker crate the masamune crates need is listed here too. Cargo warns about the
+# entries the app does not use yet (e.g. whisker-firebase); keep them for when it does.
 [patch.crates-io]
+whisker-image = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-input = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-router = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-animation = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-cng = { git = "https://github.com/mathrunet/whisker", branch = "main" }
@@ -51,17 +70,21 @@ whisker-css = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-driver = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-driver-sys = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-engine = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase-analytics = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase-auth = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase-core = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase-crashlytics = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-firebase-storage = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-icons = { git = "https://github.com/mathrunet/whisker", branch = "main" }
-whisker-image = { git = "https://github.com/mathrunet/whisker", branch = "main" }
-whisker-input = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-keyboard = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-layout = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-local-store = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-macro-syntax = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-macros = { git = "https://github.com/mathrunet/whisker", branch = "main" }
+whisker-paths = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-plugin = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-protocol = { git = "https://github.com/mathrunet/whisker", branch = "main" }
-whisker-router = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-runtime = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-safe-area = { git = "https://github.com/mathrunet/whisker", branch = "main" }
 whisker-style = { git = "https://github.com/mathrunet/whisker", branch = "main" }

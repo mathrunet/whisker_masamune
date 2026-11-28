@@ -1,33 +1,30 @@
-//! Data access, with the adapter chosen by flavor.
+//! Data access, with the adapter chosen by flavor (explicit DI).
+//!
+//! The test flavor uses in-memory runtime adapters seeded by `fixtures`; dev and prod use the
+//! real backend. Add one constructor per store (functions, storage, model) here.
+
+use std::cell::Cell;
 
 use masamune_whisker_functions::{
-    FunctionRequest, Functions, FunctionsAction, FunctionsResult, RestApiFunctionsAdapter,
-    RuntimeFunctionsAdapter,
+    FunctionRequest, Functions, RestApiFunctionsAdapter, RuntimeFunctionsAdapter,
 };
-use serde::Deserialize;
 use serde_json::json;
 
-/// Loads the saved counter value.
-pub struct LoadCount;
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-pub struct CountResponse {
-    pub count: u32,
+thread_local! {
+    /// Counter held by the runtime backend (test flavor). Seeded by `fixtures::apply`.
+    static RUNTIME_COUNT: Cell<u32> = const { Cell::new(0) };
 }
 
-impl FunctionsAction for LoadCount {
-    type Response = CountResponse;
-
-    fn request(&self) -> FunctionsResult<FunctionRequest> {
-        Ok(FunctionRequest::new("load_count"))
-    }
+/// Replaces the counter held by the runtime backend.
+pub fn set_runtime_count(count: u32) {
+    RUNTIME_COUNT.with(|value| value.set(count));
 }
 
-/// In-memory backend used by the test flavor: every launch starts from zero.
+/// In-memory backend used by the test flavor.
 pub fn runtime_adapter() -> RuntimeFunctionsAdapter {
     RuntimeFunctionsAdapter::new(|request: FunctionRequest| async move {
         match request.action.as_str() {
-            "load_count" => Ok(json!({ "count": 0 })),
+            "load_count" => Ok(json!({ "count": RUNTIME_COUNT.with(Cell::get) })),
             _ => Ok(serde_json::Value::Null),
         }
     })
@@ -45,11 +42,18 @@ pub fn functions() -> Functions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::counter::{CountResponse, LoadCount};
 
     #[tokio::test]
-    async fn runtime_adapter_starts_from_zero() {
+    async fn runtime_adapter_returns_the_seeded_count() {
+        crate::fixtures::seed();
         let functions = Functions::new(runtime_adapter());
         let response = functions.execute(LoadCount).await.unwrap();
-        assert_eq!(response, CountResponse { count: 0 });
+        assert_eq!(
+            response,
+            CountResponse {
+                count: crate::fixtures::INITIAL_COUNT
+            }
+        );
     }
 }

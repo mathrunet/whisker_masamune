@@ -1,4 +1,5 @@
-//! AI debugger. Enabled only in debug builds of the dev and test flavors.
+//! AI debugger. Enabled only in the dev and test flavors (`masamune_ai_debugger` cfg set by
+//! `build.rs`); prod builds contain neither the API key nor the accounts.
 
 use masamune_whisker_ai_debugger::{AiDebugController, AiDebuggerConfig, ai_debugger_config};
 use masamune_whisker_logger::Flavor;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **NEW** `examples/kiwame_sample` is now the template of new apps: whisker 0.19 with the workspace's `[patch.crates-io]` lines (plus `whisker-cng`), the standard layout (`boot`, `router`, `backend`, `i18n` with `localize!`, `theme`, `assets`, `fixtures`, `pages/`, `widgets/`, `models/`, `controllers/`), `env/prod.env`, `scripts/whisker-fork.sh`, `rust-analyzer.toml` and a README listing the placeholders to replace. CI builds it.
+
 ## 0.14.7
 
 - **NEW** `masamune-whisker-audio-playlist`: add monotonic sleep-aware `output_clock_ns()`, output deadlines (`QueueItem::with_output_before_ns`, `InterruptOptions::with_output_before_ns`, `AudioPlaylist::set_output_deadline`, `EndReason::Expired`) enforced on iOS and Android before playback latency bounds, and output boundary events (`PlaylistEvent::OutputStarted`, `PlaylistEvent::OutputEnded`).

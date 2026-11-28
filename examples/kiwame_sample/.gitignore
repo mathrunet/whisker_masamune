@@ -1,5 +1,10 @@
-target/
-gen/
-.tmp/
-.kiwame/
-.cargo/
+# Build output and generated native projects (CNG regenerates gen/ from whisker.rs).
+/target/
+/gen/
+**/*.rs.bk
+# Local overrides (e.g. [patch] to a local whisker or whisker_masamune tree).
+/.cargo/
+# Logs and scratch files of whisker run / Kiwame.
+/.tmp/
+# env/*.env hold only `${VAR}` references and are committed. If an app writes literal secrets
+# there, ignore them instead: /env/*.env

@@ -20,6 +20,15 @@ jobs:
       - run: cargo test --workspace
       - run: python3 scripts/test-release-security.py
       - run: cargo test -p masamune-whisker-billing --release
+      # The app template (standalone workspace with its own Cargo.lock) must keep building.
+      - name: kiwame_sample (app template)
+        working-directory: examples/kiwame_sample
+        run: |
+          scripts/whisker-fork.sh check
+          cargo fmt --check
+          cargo clippy --all-targets --locked
+          cargo test --locked
+          cargo check --features whisker-config --bin whisker-config --locked
 
   android:
     runs-on: ubuntu-latest

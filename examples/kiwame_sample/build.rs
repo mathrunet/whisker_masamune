@@ -4,6 +4,10 @@
 //! cfg, so prod binaries never contain the API key or the accounts. The values come from the
 //! build environment (export `env/<flavor>.env` before building); nothing is read from files.
 
+/// Flavor variable of the app (same name as `src/config.rs` and `whisker.rs`).
+const FLAVOR_ENV: &str = "KIWAME_SAMPLE_FLAVOR";
+
+/// Settings read by `ai_debugger_config!` in `src/debugger.rs`.
 const AI_DEBUGGER_KEYS: [&str; 4] = [
     "MASAMUNE_AI_DEBUGGER_PROJECT_ID",
     "MASAMUNE_AI_DEBUGGER_ENDPOINT",
@@ -13,15 +17,12 @@ const AI_DEBUGGER_KEYS: [&str; 4] = [
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(masamune_ai_debugger)");
-    println!("cargo::rerun-if-env-changed=KIWAME_SAMPLE_FLAVOR");
+    println!("cargo::rerun-if-env-changed={FLAVOR_ENV}");
     for key in AI_DEBUGGER_KEYS {
         println!("cargo::rerun-if-env-changed={key}");
     }
     // Unset means prod (`Flavor::from_env(None)`), so only an explicit dev or test opts in.
-    if !matches!(
-        std::env::var("KIWAME_SAMPLE_FLAVOR").as_deref(),
-        Ok("dev" | "test")
-    ) {
+    if !matches!(std::env::var(FLAVOR_ENV).as_deref(), Ok("dev" | "test")) {
         return;
     }
     println!("cargo::rustc-cfg=masamune_ai_debugger");

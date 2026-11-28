@@ -1,31 +1,35 @@
-//! Minimal Whisker app for Kiwame's Maestro E2E flow.
+//! Kiwame app template: a minimal Whisker app on whisker_masamune.
 //!
-//! `KIWAME_SAMPLE_FLAVOR=test` builds use in-memory runtime adapters, so Maestro runs need no
-//! backend. Every control carries an accessibility identifier, a label and a role.
+//! `KIWAME_SAMPLE_FLAVOR` is `dev`, `test` or `prod` (unset means prod). `test` is for Kiwame's
+//! Maestro runs: in-memory runtime adapters seeded by `fixtures`, so no backend is needed. Every
+//! control carries an accessibility identifier, a label and a role.
 
+pub mod assets;
 pub mod backend;
+pub mod boot;
 pub mod config;
+pub mod controllers;
 pub mod debugger;
+pub mod fixtures;
+pub mod i18n;
+pub mod models;
 pub mod pages;
+pub mod router;
+pub mod theme;
+pub mod widgets;
 
 use masamune_whisker_adapter::MasamuneAdapters;
-use masamune_whisker_ai_debugger::AiDebugger;
-use masamune_whisker_appearance::{AppRoot, ThemeConfig, init_theme, palette};
+use masamune_whisker_ai_debugger::{AiDebugger, AiDebuggerMasamuneAdapter};
+use masamune_whisker_appearance::{AppRoot, palette};
 use masamune_whisker_functions::Functions;
+use masamune_whisker_localize::{follow_system, init_locale, system_languages};
 use masamune_whisker_logger::{ConsoleLoggerAdapter, LoggerConfig};
 use masamune_whisker_ui::{Overlay, OverlayHost};
 use whisker::css::{Display, FlexDirection};
 use whisker::prelude::*;
-use whisker_router::{Outlet, RouteSet, Router, routes};
+use whisker_router::{Outlet, Router};
 
-use crate::pages::{BootPage, DetailPage, HomePage};
-
-/// Path of the boot screen.
-pub const BOOT: &str = "/";
-/// Path of the first screen after boot.
-pub const HOME: &str = "/home";
-/// Path of the detail screen.
-pub const DETAIL: &str = "/detail";
+pub use crate::router::{BOOT, DETAIL, HOME};
 
 /// App-wide state, provided by [`Root`].
 #[derive(Clone, Copy)]
@@ -40,17 +44,12 @@ pub fn use_app() -> AppState {
     use_context::<AppState>().expect("AppState is provided by Root")
 }
 
-fn routes() -> RouteSet {
-    routes! {
-        Stack {
-            Route(path: "", component: BootPage)
-            Route(path: "home", component: HomePage)
-            Route(path: "detail", component: DetailPage)
-        }
-    }
+/// Plugin adapters, installed after the logger. Add each crate's `*MasamuneAdapter` here.
+fn adapters() -> MasamuneAdapters {
+    MasamuneAdapters::new().adapter(AiDebuggerMasamuneAdapter::new(debugger::controller()))
 }
 
-/// Startup work that must run once per launch (logger, theme, adapters).
+/// Startup work that runs once per launch: logger, fonts, theme, test data, language, adapters.
 fn prepare() {
     let debugger = debugger::controller();
     // An unknown flavor is a build mistake: fail loudly instead of falling back to dev.
@@ -60,10 +59,15 @@ fn prepare() {
         .adapter(debugger.logger_adapter())
         .init()
         .expect("logger");
-    init_theme(ThemeConfig::default());
-    MasamuneAdapters::new().install();
-    debugger.install_panic_hook();
-    log::info!("kiwame_sample: flavor={flavor:?}");
+    assets::register();
+    theme::init();
+    fixtures::apply();
+    i18n::register();
+    init_locale(&system_languages(), Some(config::LANGUAGE_STORAGE_KEY));
+    follow_system();
+    // Also installs the AI debugger's panic hook.
+    adapters().install();
+    log::info!("{}: flavor={flavor:?}", env!("CARGO_PKG_NAME"));
 }
 
 #[whisker::main]
@@ -93,7 +97,7 @@ fn root() -> Element {
             background_color: palette().background,
         )) {
             AppRoot {
-                Router(routes: routes()) {
+                Router(routes: router::routes()) {
                     Outlet {}
                 }
                 OverlayHost(overlay: app.overlay)
