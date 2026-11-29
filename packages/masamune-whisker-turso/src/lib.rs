@@ -15,8 +15,13 @@
 //! let user = store.load(&uid, "user", &uid, ReadOptions::default()).await?;
 //! ```
 //!
-//! Direct libsql connections (`readMode: direct`) are not used; [`Turso::token`] is available for
-//! apps that need the token endpoint.
+//! Rows that must change together (several tables in one transaction) go through
+//! [`DirectTurso`]: a direct HTTPS connection authorized by [`Turso::token`] that runs
+//! interactive transactions with the server's own `COMMIT` / `ROLLBACK`.
+
+mod direct;
+
+pub use direct::{DirectTurso, Transaction, TransactionHook, normalize_url};
 
 use std::collections::HashMap;
 use std::time::Duration;

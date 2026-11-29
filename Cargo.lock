@@ -1771,6 +1771,7 @@ dependencies = [
  "log",
  "masamune-whisker-functions",
  "masamune-whisker-model",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
