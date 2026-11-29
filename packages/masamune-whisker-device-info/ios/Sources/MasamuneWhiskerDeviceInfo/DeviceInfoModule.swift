@@ -70,6 +70,9 @@ public final class DeviceInfoModule: Module {
         tokens.append(center.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sendConfiguration()
         })
+        tokens.append(center.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sendConfiguration()
+        })
     }
 
     private func stopObservingIfIdle() {
@@ -143,7 +146,7 @@ public final class DeviceInfoModule: Module {
         ]
     }
 
-    /// Dark mode, orientation and font scale.
+    /// Dark mode, orientation, font scale and Reduce Motion.
     private static func configuration(_ window: UIWindow?) -> [String: Any?] {
         let traits = window?.traitCollection ?? UIScreen.main.traitCollection
         let bounds = window?.bounds ?? UIScreen.main.bounds
@@ -153,6 +156,7 @@ public final class DeviceInfoModule: Module {
             "orientation": bounds.width > bounds.height ? "landscape" : "portrait",
             // 17 pt is the body size at the default content size category.
             "fontScale": Double(body / 17),
+            "reduceMotion": UIAccessibility.isReduceMotionEnabled,
         ]
     }
 

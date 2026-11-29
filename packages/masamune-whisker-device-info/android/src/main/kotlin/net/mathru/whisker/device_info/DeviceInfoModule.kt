@@ -135,7 +135,14 @@ class DeviceInfoModule : Module() {
             "nightMode" to ((config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES),
             "orientation" to if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait",
             "fontScale" to config.fontScale.toDouble(),
+            "reduceMotion" to reduceMotion(),
         )
+    }
+
+    /** "Remove animations" in the accessibility settings sets the animator duration scale to 0. */
+    private fun reduceMotion(): Boolean {
+        val resolver = WhiskerApplication.appContext?.contentResolver ?: return false
+        return Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
 
     private fun info(): Map<String, Any?> {

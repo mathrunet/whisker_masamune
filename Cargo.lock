@@ -1489,6 +1489,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "masamune-whisker-haptics"
+version = "0.14.6"
+dependencies = [
+ "masamune-whisker-bridge",
+ "serde_json",
+ "whisker",
+]
+
+[[package]]
 name = "masamune-whisker-image-picker"
 version = "0.14.6"
 dependencies = [

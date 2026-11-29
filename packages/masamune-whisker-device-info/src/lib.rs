@@ -51,6 +51,11 @@ pub struct DeviceInfo {
     /// System font scale (1.0 = default).
     #[serde(default)]
     pub font_scale: f64,
+    /// The user asked the OS to reduce motion: iOS "Reduce Motion"
+    /// (`UIAccessibility.isReduceMotionEnabled`); Android "Remove animations" (the animator
+    /// duration scale is 0).
+    #[serde(default)]
+    pub reduce_motion: bool,
 }
 
 pub fn info() -> NativeResult<DeviceInfo> {
@@ -108,6 +113,9 @@ pub struct DeviceConfiguration {
     pub orientation: String,
     #[serde(default)]
     pub font_scale: f64,
+    /// See [`DeviceInfo::reduce_motion`].
+    #[serde(default)]
+    pub reduce_motion: bool,
     #[serde(default)]
     pub width_dp: f64,
     #[serde(default)]
@@ -116,7 +124,7 @@ pub struct DeviceConfiguration {
     pub density: f64,
 }
 
-/// Receives configuration changes (dark mode, orientation, font scale). The current value is
+/// Receives configuration changes (dark mode, orientation, font scale, reduce motion). The current value is
 /// delivered right after subscribing.
 ///
 /// On Android this requires `uiMode` in the activity's `configChanges`, otherwise Android
@@ -124,4 +132,18 @@ pub struct DeviceConfiguration {
 /// Dynamic Type changes are observed directly).
 pub fn on_configuration_changed(handler: impl Fn(DeviceConfiguration) + 'static) -> Subscription {
     module().subscribe("configurationChanged", handler)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduce_motion_is_read_and_defaults_to_false() {
+        let info: DeviceInfo =
+            serde_json::from_str(r#"{"reduceMotion":true,"fontScale":1.3}"#).unwrap();
+        assert!(info.reduce_motion);
+        let config: DeviceConfiguration = serde_json::from_str(r#"{"nightMode":false}"#).unwrap();
+        assert!(!config.reduce_motion);
+    }
 }

@@ -34,6 +34,7 @@ git repository or crates.io.
 | `masamune-whisker-photo-library` | [Photo library permission, assets by date with locations, thumbnails](packages/masamune-whisker-photo-library/README.md) |
 | `masamune-whisker-deeplink` | [Custom URL schemes, Universal Links and App Links at launch and while running](packages/masamune-whisker-deeplink/README.md) |
 | `masamune-whisker-google-maps` | [Google Map element with markers, polylines, map styles and camera control (iOS 16+)](packages/masamune-whisker-google-maps/README.md) |
+| `masamune-whisker-haptics` | [Haptic feedback (impacts, selection, success / warning / error)](packages/masamune-whisker-haptics/README.md) |
 | `masamune-whisker-wakelock` | [Keep the screen awake (iOS idle timer, Android `FLAG_KEEP_SCREEN_ON`)](packages/masamune-whisker-wakelock/README.md) |
 | `masamune-whisker-in-app-review` | In-app review with store fallback |
 | `masamune-whisker-billing` | In-app subscriptions and consumable / one-time purchases |
