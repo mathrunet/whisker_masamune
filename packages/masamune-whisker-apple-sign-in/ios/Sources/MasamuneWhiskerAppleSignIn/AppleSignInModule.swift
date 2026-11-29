@@ -21,13 +21,13 @@ public final class AppleSignInModule: Module {
         ModuleDefinition {
             Name("AppleSignIn")
 
-            // signIn({ scopes? }) -> { uid, isNewUser } / rejects with "cancelled" on cancel
+            // signIn({ scopes? }) -> { uid, isNewUser, authorizationCode } / rejects with "cancelled" on cancel
             AsyncFunction("signIn") { [weak self] args, promise in
                 let scopes = Self.scopes(Bridge.args(args))
                 Bridge.onMain {
-                    self?.authorize(scopes, promise) { credential in
+                    self?.authorize(scopes, promise) { credential, code in
                         Auth.auth().signIn(with: credential) { result, error in
-                            Self.complete(result, error, promise)
+                            Self.complete(result, error, code, promise)
                         }
                     }
                 }
@@ -46,12 +46,12 @@ public final class AppleSignInModule: Module {
                     guard Presenter.keyWindow() != nil, Auth.auth().currentUser != nil else {
                         return Bridge.reject(promise, Presenter.keyWindow() == nil ? "no activity" : "no user")
                     }
-                    self?.authorize(scopes, promise) { credential in
+                    self?.authorize(scopes, promise) { credential, code in
                         guard let user = Auth.auth().currentUser else {
                             return Bridge.reject(promise, "no user")
                         }
                         user.link(with: credential) { result, error in
-                            Self.complete(result, error, promise)
+                            Self.complete(result, error, code, promise)
                         }
                     }
                 }
@@ -59,11 +59,11 @@ public final class AppleSignInModule: Module {
         }
     }
 
-    /// Shows the Apple ID sheet and hands the Firebase credential to `next`.
+    /// Shows the Apple ID sheet and hands the Firebase credential and the one-time authorization code to `next`.
     private func authorize(
         _ scopes: [ASAuthorization.Scope],
         _ promise: WhiskerPromise,
-        _ next: @escaping (OAuthCredential) -> Void
+        _ next: @escaping (OAuthCredential, String?) -> Void
     ) {
         do {
             try FirebaseBoot.ensure()
@@ -79,8 +79,8 @@ public final class AppleSignInModule: Module {
         request.start { [weak self] result in
             self?.requests.removeValue(forKey: key)
             switch result {
-            case let .success(credential):
-                next(credential)
+            case let .success(authorized):
+                next(authorized.credential, authorized.authorizationCode)
             case let .failure(error):
                 if (error as? ASAuthorizationError)?.code == .canceled {
                     Bridge.reject(promise, "cancelled")
@@ -102,7 +102,12 @@ public final class AppleSignInModule: Module {
         }
     }
 
-    private static func complete(_ result: AuthDataResult?, _ error: Error?, _ promise: WhiskerPromise) {
+    private static func complete(
+        _ result: AuthDataResult?,
+        _ error: Error?,
+        _ authorizationCode: String?,
+        _ promise: WhiskerPromise
+    ) {
         if let error {
             let ns = error as NSError
             let code = ns.domain == AuthErrorDomain ? AuthErrorCode(rawValue: ns.code) : nil
@@ -123,6 +128,7 @@ public final class AppleSignInModule: Module {
         Bridge.resolve(promise, [
             "uid": result?.user.uid,
             "isNewUser": result?.additionalUserInfo?.isNewUser ?? false,
+            "authorizationCode": authorizationCode,
         ] as [String: Any?])
     }
 }
@@ -133,14 +139,14 @@ private final class AppleIdRequest: NSObject, ASAuthorizationControllerDelegate,
     private let window: UIWindow
     private let scopes: [ASAuthorization.Scope]
     private let nonce = AppleIdRequest.randomNonce()
-    private var completion: ((Result<OAuthCredential, Error>) -> Void)?
+    private var completion: ((Result<AppleIdAuthorization, Error>) -> Void)?
 
     init(window: UIWindow, scopes: [ASAuthorization.Scope]) {
         self.window = window
         self.scopes = scopes
     }
 
-    func start(_ completion: @escaping (Result<OAuthCredential, Error>) -> Void) {
+    func start(_ completion: @escaping (Result<AppleIdAuthorization, Error>) -> Void) {
         self.completion = completion
         let request = ASAuthorizationAppleIDProvider().createRequest()
         request.requestedScopes = scopes
@@ -163,14 +169,15 @@ private final class AppleIdRequest: NSObject, ASAuthorizationControllerDelegate,
             return finish(.failure(AppleIdError("Apple ID credential has no identity token")))
         }
         let credential = OAuthProvider.appleCredential(withIDToken: token, rawNonce: nonce, fullName: apple.fullName)
-        finish(.success(credential))
+        let code = apple.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+        finish(.success(AppleIdAuthorization(credential: credential, authorizationCode: code)))
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         finish(.failure(error))
     }
 
-    private func finish(_ result: Result<OAuthCredential, Error>) {
+    private func finish(_ result: Result<AppleIdAuthorization, Error>) {
         let completion = self.completion
         self.completion = nil
         completion?(result)
@@ -188,6 +195,13 @@ private final class AppleIdRequest: NSObject, ASAuthorizationControllerDelegate,
     private static func sha256(_ input: String) -> String {
         SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// The Firebase credential and the short-lived authorization code of one Apple ID authorization.
+private struct AppleIdAuthorization {
+    let credential: OAuthCredential
+    /// Exchanged by the app's server for Apple refresh tokens (needed to revoke them on account deletion).
+    let authorizationCode: String?
 }
 
 private struct AppleIdError: LocalizedError {

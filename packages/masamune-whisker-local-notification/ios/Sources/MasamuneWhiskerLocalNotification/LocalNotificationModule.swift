@@ -371,7 +371,12 @@ enum LocalNotifications {
         let content = UNMutableNotificationContent()
         content.title = schedule["title"] as? String ?? ""
         content.body = schedule["text"] as? String ?? ""
-        content.sound = .default
+        if let sound = schedule["sound"] as? String, !sound.isEmpty {
+            // A file in the main bundle (or Library/Sounds); a missing file falls back to the default sound.
+            content.sound = UNNotificationSound(named: UNNotificationSoundName(sound))
+        } else {
+            content.sound = .default
+        }
         content.interruptionLevel = interruptionLevel(schedule["interruptionLevel"] as? String)
         var userInfo: [String: Any] = [idKey: id]
         if let payload = schedule["payload"] as? String { userInfo[payloadKey] = payload }

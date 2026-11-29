@@ -195,6 +195,9 @@ pub struct NotificationChannel {
     pub description: String,
     /// Importance when the channel is created.
     pub importance: NotificationImportance,
+    /// Bundled sound played by the channel (the file name in `res/raw`, with or without the
+    /// extension). `None` uses the system default. Fixed once the channel is created.
+    pub sound: Option<String>,
 }
 
 impl NotificationChannel {
@@ -205,6 +208,7 @@ impl NotificationChannel {
             name: name.into(),
             description: String::new(),
             importance: NotificationImportance::Default,
+            sound: None,
         }
     }
 
@@ -217,6 +221,14 @@ impl NotificationChannel {
     /// Sets the importance.
     pub fn importance(mut self, importance: NotificationImportance) -> Self {
         self.importance = importance;
+        self
+    }
+
+    /// Plays the bundled sound `name` (`favorite_bell` or `favorite_bell.wav` for
+    /// `res/raw/favorite_bell.wav`). Bundle the file with `notification_sound` of the CNG plugin of
+    /// `masamune-whisker-messaging-firebase` or your own CNG. An unknown name keeps the default.
+    pub fn sound(mut self, name: impl Into<String>) -> Self {
+        self.sound = Some(name.into());
         self
     }
 }
@@ -252,6 +264,7 @@ pub struct NotificationOptions {
     channel_id: Option<String>,
     interruption_level: Option<InterruptionLevel>,
     full_screen: bool,
+    sound: Option<String>,
 }
 
 impl NotificationOptions {
@@ -277,6 +290,19 @@ impl NotificationOptions {
     pub fn full_screen(mut self, full_screen: bool) -> Self {
         self.full_screen = full_screen;
         self
+    }
+
+    /// Plays the bundled sound `name` (iOS: a file in the app bundle such as `favorite_bell.wav`;
+    /// Android before 8: the same name in `res/raw`, later the channel's sound is used). A missing
+    /// file falls back to the default sound.
+    pub fn sound(mut self, name: impl Into<String>) -> Self {
+        self.sound = Some(name.into());
+        self
+    }
+
+    /// The sound set with [`sound`](Self::sound).
+    pub fn get_sound(&self) -> Option<&str> {
+        self.sound.as_deref()
     }
 
     /// The channel set with [`channel`](Self::channel).
@@ -308,6 +334,9 @@ impl NotificationOptions {
         if self.full_screen {
             map.insert("fullScreen".into(), json!(true));
         }
+        if let Some(sound) = &self.sound {
+            map.insert("sound".into(), json!(sound));
+        }
     }
 }
 
@@ -317,15 +346,16 @@ impl NotificationOptions {
 /// lowered (see [`NotificationImportance`]). iOS has no channels: the call does nothing and
 /// succeeds.
 pub fn create_channel(channel: &NotificationChannel) -> NativeResult<bool> {
-    module().call(
-        "createChannel",
-        &json!({
-            "id": channel.id,
-            "name": channel.name,
-            "description": channel.description,
-            "importance": channel.importance.as_native(),
-        }),
-    )
+    let mut request = json!({
+        "id": channel.id,
+        "name": channel.name,
+        "description": channel.description,
+        "importance": channel.importance.as_native(),
+    });
+    if let (Some(sound), Some(map)) = (&channel.sound, request.as_object_mut()) {
+        map.insert("sound".into(), json!(sound));
+    }
+    module().call("createChannel", &request)
 }
 
 /// Deletes an Android notification channel (does nothing on iOS).

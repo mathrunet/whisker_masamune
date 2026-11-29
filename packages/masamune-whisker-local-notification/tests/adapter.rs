@@ -410,7 +410,8 @@ fn adapter_creates_channels_before_configuring() {
     let adapter = adapter().channel(
         NotificationChannel::new("urgent", "Urgent")
             .description("Calls from the staff")
-            .importance(NotificationImportance::High),
+            .importance(NotificationImportance::High)
+            .sound("favorite_bell"),
     );
     let calls = run(adapter, Host::default().status("denied"));
     assert_eq!(
@@ -424,6 +425,7 @@ fn adapter_creates_channels_before_configuring() {
             "name": "Urgent",
             "description": "Calls from the staff",
             "importance": "high",
+            "sound": "favorite_bell",
         })
     );
 }
@@ -436,7 +438,8 @@ fn schedule_options_are_sent_only_when_set() {
     let urgent = NotificationOptions::new()
         .channel("urgent")
         .interruption_level(InterruptionLevel::TimeSensitive)
-        .full_screen(true);
+        .full_screen(true)
+        .sound("favorite_bell.wav");
     with_host(&host, |_| {
         schedule_once_with_options("call", 1_795_000_000_000, "T", "X", Some("/call"), &urgent)
             .unwrap();
@@ -472,6 +475,7 @@ fn schedule_options_are_sent_only_when_set() {
             "channelId": "urgent",
             "interruptionLevel": "timeSensitive",
             "fullScreen": true,
+            "sound": "favorite_bell.wav",
         })
     );
     let daily = serde_json::from_str::<Value>(&calls[1].1).unwrap();

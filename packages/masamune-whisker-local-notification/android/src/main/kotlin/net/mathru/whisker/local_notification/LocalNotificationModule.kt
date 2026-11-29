@@ -18,6 +18,7 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.media.AudioAttributes
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -125,7 +126,15 @@ internal object LocalNotifications {
 
     private fun channels(context: Context) = context.getSharedPreferences(CHANNELS, Context.MODE_PRIVATE)
 
-    /** Creates (or renames) a channel from `{ id, name, description, importance }`. */
+    /** `android.resource://<package>/raw/<name>` of a bundled sound, or null when [name] is blank or not bundled. */
+    private fun rawSound(context: Context, name: String?): Uri? {
+        val base = name?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: return null
+        val res = context.resources.getIdentifier(base, "raw", context.packageName)
+        if (res == 0) return null
+        return Uri.parse("android.resource://${context.packageName}/$res")
+    }
+
+    /** Creates (or renames) a channel from `{ id, name, description, importance, sound? }`. */
     fun createChannel(context: Context, json: JSONObject) {
         val id = json.getString("id")
         val importance = json.optString("importance").ifBlank { "default" }
@@ -134,6 +143,14 @@ internal object LocalNotifications {
         val name = json.optString("name").ifBlank { id }
         val channel = NotificationChannel(id, name, importanceValue(importance))
         json.optString("description").takeIf { it.isNotBlank() }?.let { channel.description = it }
+        // A channel's sound is fixed once created; use a new channel ID to change it.
+        rawSound(context, string(json, "sound"))?.let { uri ->
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            channel.setSound(uri, attributes)
+        }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -323,6 +340,10 @@ internal object LocalNotifications {
             .setAutoCancel(true)
             .setPriority(priority(context, channel, fullScreen))
             .apply {
+                // Before Android 8 the sound is per notification; afterwards the channel's sound is used.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    rawSound(context, string(schedule, "sound"))?.let { setSound(it) }
+                }
                 if (content != null) {
                     setContentIntent(content)
                     // Opening the app this way carries the tap extras, so it is reported like a tap.

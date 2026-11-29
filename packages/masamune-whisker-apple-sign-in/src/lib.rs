@@ -27,6 +27,13 @@ pub struct AppleSignInResult {
     pub uid: Option<String>,
     #[serde(default)]
     pub is_new_user: bool,
+    /// One-time authorization code of the Apple ID sheet (iOS only, valid for five minutes).
+    ///
+    /// Send it to your server to exchange it for Apple refresh tokens, which are needed to revoke
+    /// the Apple sign-in when the account is deleted. `None` on Android (Firebase's web flow does
+    /// not expose it).
+    #[serde(default)]
+    pub authorization_code: Option<String>,
 }
 
 /// Whether the user closed the screen.

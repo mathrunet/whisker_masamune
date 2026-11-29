@@ -82,3 +82,28 @@ fn requests_the_default_scopes_without_an_adapter() {
         serde_json::json!({ "scopes": ["email", "name"] })
     );
 }
+
+#[test]
+fn returns_the_authorization_code() {
+    let code = Rc::new(RefCell::new(None));
+    let seen = code.clone();
+    run(
+        MasamuneAdapters::new(),
+        r#"{"uid":"u","isNewUser":false,"authorizationCode":"c1"}"#,
+        move || async move {
+            *seen.borrow_mut() = sign_in().await.unwrap().authorization_code;
+        },
+    );
+    assert_eq!(code.borrow().as_deref(), Some("c1"));
+
+    let missing = Rc::new(RefCell::new(Some(String::new())));
+    let seen = missing.clone();
+    run(
+        MasamuneAdapters::new(),
+        r#"{"uid":"u"}"#,
+        move || async move {
+            *seen.borrow_mut() = link().await.unwrap().authorization_code;
+        },
+    );
+    assert_eq!(*missing.borrow(), None);
+}
