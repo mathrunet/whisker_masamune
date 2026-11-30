@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **NEW** `masamune-whisker-manga-reader`: `MangaReader` component that draws dialogue into the blank balloons of manga pages (vertical Japanese with vertical punctuation forms or horizontal text), shrinks text in `step` increments down to `min_scale` and reports `BalloonOverflow`, turns pages by edge taps and swipes following the binding (`ReadingDirection::Rtl` / `Ltr`) with a short slide, prefetches the next pages, exposes the page and balloons to screen readers in reading order and takes identifiers for UI automation. The layout rules (`fit_font_size`, `vertical_form`, `vertical_columns`, `contain_rect`, `zone_action`, `swipe_action`) are public and unit-tested.
+- **NEW** `masamune-whisker-sound-effect`: short low-latency sound effects that follow the silent switch. `SoundEffectAdapter`, clonable `SoundEffects` handle (`preload`, fire-and-forget `play` that restarts, `set_muted`), `RuntimeSoundEffectAdapter` with play `history()`, and the native adapter (iOS `.ambient` session with prepared `AVAudioPlayer`s, Android `SoundPool` with `USAGE_ASSISTANCE_SONIFICATION`).
+
 ## 0.14.8
 
 - **NEW** `examples/kiwame_sample` is now the template of new apps: whisker 0.19 with the workspace's `[patch.crates-io]` lines (plus `whisker-cng`), the standard layout (`boot`, `router`, `backend`, `i18n` with `localize!`, `theme`, `assets`, `fixtures`, `pages/`, `widgets/`, `models/`, `controllers/`), `env/prod.env`, `scripts/whisker-fork.sh`, `rust-analyzer.toml` and a README listing the placeholders to replace. CI builds it.

@@ -1582,6 +1582,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "masamune-whisker-manga-reader"
+version = "0.14.8"
+dependencies = [
+ "serde",
+ "serde_json",
+ "whisker",
+ "whisker-image",
+]
+
+[[package]]
 name = "masamune-whisker-messaging"
 version = "0.14.8"
 dependencies = [
@@ -1699,6 +1709,17 @@ name = "masamune-whisker-shimmer"
 version = "0.14.8"
 dependencies = [
  "masamune-whisker-appearance",
+ "whisker",
+]
+
+[[package]]
+name = "masamune-whisker-sound-effect"
+version = "0.14.8"
+dependencies = [
+ "futures-executor",
+ "masamune-whisker-bridge",
+ "serde",
+ "serde_json",
  "whisker",
 ]
 

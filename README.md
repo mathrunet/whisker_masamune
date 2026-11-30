@@ -36,6 +36,7 @@ git repository or crates.io.
 | `masamune-whisker-google-maps` | [Google Map element with markers, polylines, map styles and camera control (iOS 16+)](packages/masamune-whisker-google-maps/README.md) |
 | `masamune-whisker-wakelock` | [Keep the screen awake (iOS idle timer, Android `FLAG_KEEP_SCREEN_ON`)](packages/masamune-whisker-wakelock/README.md) |
 | `masamune-whisker-in-app-review` | In-app review with store fallback |
+| `masamune-whisker-sound-effect` | [Short low-latency sound effects that follow the silent switch (iOS `.ambient` `AVAudioPlayer`, Android `SoundPool` sonification), `RuntimeSoundEffectAdapter` for tests](packages/masamune-whisker-sound-effect/README.md) |
 | `masamune-whisker-billing` | In-app subscriptions and consumable / one-time purchases |
 | `masamune-whisker-admob` | AdMob banners and full-screen ads |
 | `masamune-whisker-google-sign-in` | Google Sign-In (Firebase Auth) |
@@ -78,6 +79,7 @@ Application logs use [`masamune-whisker-logger`](packages/masamune-whisker-logge
 | `masamune-whisker-cached-image` | URL-keyed temporary images, sized decoding and a byte-bounded memory LRU ([usage](packages/masamune-whisker-cached-image/README.md)) |
 | `masamune-whisker-ui` | Material-style widgets (Scaffold, AppBar, navigation, sheets, dialogs, buttons, pull to refresh, Material 3 time picker) with accessibility labels, roles and `identifier` props for UI automation such as Maestro ([usage](packages/masamune-whisker-ui/README.md)) |
 | `masamune-whisker-form` | Form widgets in the style of katana_form: `FormController` validation and saving, a shared `FormStyle`, text fields sized from the line height, enum / map / number / multi-select sheets, date, month, duration, date-time and date-range fields, chips and tags, media, rating, PIN, checkbox, switch, buttons and custom fields (`FormFutureField`, `FormBuilder`, `FormContainer`, `FormListBuilder`) ([usage](packages/masamune-whisker-form/README.md)) |
+| `masamune-whisker-manga-reader` | [Manga page reader: dialogue drawn into blank balloons (vertical Japanese or horizontal), auto-shrink, right/left binding with edge taps and swipes, prefetch, screen reader order and Maestro identifiers](packages/masamune-whisker-manga-reader/README.md) |
 | `masamune-whisker-shimmer` | Shimmer loading placeholders (`ShimmerBox`, `ShimmerMultiLine`) ([usage](packages/masamune-whisker-shimmer/README.md)) |
 | `masamune-whisker-ai-debugger` | [AI debugger overlay for dev and test builds](packages/masamune-whisker-ai-debugger/README.md): instructions, screenshots, crashes and slow operations to SamuraiAI, plus debug login, purchases, camera and dev-only voice input (feature `voice`) |
 

@@ -1,0 +1,22 @@
+[package]
+name = "masamune-whisker-manga-reader"
+description = "Manga page reader for Whisker apps: dialogue drawn into blank balloons, vertical Japanese text, auto-shrink, reading direction and prefetch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish = false
+include = ["Cargo.toml", "src/**", "README.md"]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+whisker.workspace = true
+whisker-image.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

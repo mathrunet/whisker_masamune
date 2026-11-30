@@ -1,0 +1,648 @@
+//! The `MangaReader` component.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use whisker::css::{
+    LineHeight, Overflow, PointerEvents, PositionKind, TextAlign, Transform, TransformFn,
+};
+use whisker::event::TouchEvent;
+use whisker::prelude::*;
+use whisker::{AnimConfig, AnimationController};
+use whisker_image::{Image, ImageEvent, ImageMode};
+
+use crate::fit::{FitResult, LINE_HEIGHT, TextBox, fit_font_size};
+use crate::model::{
+    BalloonMeta, BalloonOverflow, BalloonShape, PageSource, ReadingDirection, Writing,
+};
+use crate::nav::{
+    NavAction, Rect, Step, Zone, contain_rect, place, prefetch_range, step as nav_step,
+    swipe_action, zone_action,
+};
+use crate::vertical::to_vertical;
+
+/// Default page aspect ratio (width / height) used until the image reports its size.
+pub const DEFAULT_PAGE_ASPECT: f32 = 2.0 / 3.0;
+/// Default page transition, in milliseconds.
+pub const DEFAULT_TRANSITION_MS: u32 = 240;
+/// Share of the container width the slide moves the incoming page by.
+const SLIDE_DISTANCE: f32 = 0.25;
+
+/// A balloon of the shown page, laid out for drawing.
+#[derive(Clone, PartialEq)]
+struct BalloonItem {
+    /// Changes whenever anything drawn changes, so the balloon is rebuilt.
+    key: String,
+    id: String,
+    page: usize,
+    /// Position in the reading order, starting at 1.
+    number: usize,
+    text: String,
+    speaker: Option<String>,
+    writing: Writing,
+    shape: BalloonShape,
+    rect: Rect,
+    area: TextBox,
+    fit: FitResult,
+}
+
+fn absolute(rect: Rect) -> Css {
+    css!(
+        position: PositionKind::Absolute,
+        left: px(rect.x),
+        top: px(rect.y),
+        width: px(rect.width),
+        height: px(rect.height),
+    )
+}
+
+fn fill() -> Css {
+    css!(
+        position: PositionKind::Absolute,
+        left: px(0),
+        top: px(0),
+        right: px(0),
+        bottom: px(0),
+    )
+}
+
+/// Colors of the reader. Every default is neutral; pass the app's theme colors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MangaReaderColors {
+    /// Canvas around the page.
+    pub background: Color,
+    /// Balloon fill.
+    pub balloon: Color,
+    /// Balloon outline.
+    pub balloon_border: Color,
+    /// Dialogue text.
+    pub text: Color,
+}
+
+impl Default for MangaReaderColors {
+    fn default() -> Self {
+        Self {
+            background: Color::rgb(17, 17, 17),
+            balloon: Color::rgb(255, 255, 255),
+            balloon_border: Color::rgb(0, 0, 0),
+            text: Color::rgb(0, 0, 0),
+        }
+    }
+}
+
+fn balloon_style(item: &BalloonItem, colors: MangaReaderColors, draw_shapes: bool) -> Css {
+    let mut style = absolute(item.rect)
+        .merge(css!(
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            pointer_events: PointerEvents::None,
+        ))
+        .overflow(Overflow::Visible);
+    if draw_shapes {
+        let border = match item.shape {
+            BalloonShape::Thought => Border::new().width(px(1.5)).dashed(),
+            BalloonShape::Burst => Border::new().width(px(3.0)).solid(),
+            _ => Border::new().width(px(1.5)).solid(),
+        };
+        style = style
+            .background_color(colors.balloon)
+            .border(border.color(colors.balloon_border));
+        style = match item.shape {
+            BalloonShape::Oval | BalloonShape::Thought => style.border_radius(percent(50)),
+            BalloonShape::Burst => {
+                style.border_radius(px(item.rect.height.min(item.rect.width) * 0.2))
+            }
+            BalloonShape::Rect | BalloonShape::Narration => style,
+        };
+    }
+    style
+}
+
+fn balloon_accessibility(item: &BalloonItem, prefix: Option<&str>) -> Accessibility {
+    let mut a11y = Accessibility::new()
+        .label(item.text.clone())
+        .role(AccessibilityRole::Text);
+    if let Some(speaker) = &item.speaker {
+        a11y = a11y.hint(speaker.clone());
+    }
+    if let Some(prefix) = prefix {
+        a11y = a11y.identifier(format!("{prefix}{}", item.number));
+    }
+    a11y
+}
+
+fn balloon_text(item: &BalloonItem, font_family: &str, color: Color) -> Element {
+    let size = item.fit.font_size;
+    let mut base = css!(font_size: px(size), color: color);
+    if !font_family.is_empty() {
+        base = base.font_family(font_family.to_string());
+    }
+    match item.writing {
+        Writing::Vertical => {
+            let columns: Vec<(usize, String)> = item
+                .fit
+                .columns
+                .iter()
+                .map(|column| {
+                    to_vertical(column)
+                        .chars()
+                        .map(String::from)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .enumerate()
+                .collect();
+            let column_style = base
+                .clone()
+                .width(px(size))
+                .line_height(LineHeight::Number(1.0))
+                .text_align(TextAlign::Center);
+            render! {
+                View(
+                    style: css!(
+                        flex_direction: FlexDirection::RowReverse,
+                        align_items: AlignItems::FlexStart,
+                        justify_content: JustifyContent::Center,
+                        gap: px(size * (LINE_HEIGHT - 1.0)),
+                    ),
+                    accessibility: Accessibility::new().hidden(true),
+                ) {
+                    ForEach(
+                        each: move || columns.clone(),
+                        key: |(index, _): &(usize, String)| *index,
+                        children: move |column: ReadSignal<(usize, String)>| {
+                            let (_, value) = column.get_untracked();
+                            render! {
+                                Text(value: value, style: column_style.clone())
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        _ => {
+            let style = base
+                .width(px(item.area.width))
+                .line_height(LineHeight::Number(LINE_HEIGHT))
+                .text_align(TextAlign::Center);
+            let value = item.text.clone();
+            render! {
+                View(accessibility: Accessibility::new().hidden(true)) {
+                    Text(value: value, style: style)
+                }
+            }
+        }
+    }
+}
+
+/// Manga page reader with dialogue drawn into the blank balloons of each page.
+///
+/// Shows one page at a time, fitted ("contain") and centered on the `colors.background` canvas.
+/// The balloons of the page (`balloons` whose `page` is the shown page number) are positioned by
+/// their normalized `rect` over the displayed image, filled with their text from `dialogue`
+/// (balloon id -> text) and drawn vertically (columns right to left, punctuation in vertical
+/// forms) or horizontally. Text that does not fit is shrunk by `step` down to
+/// `base_size * min_scale`; if it still does not fit it is drawn in full at the minimum and
+/// `on_overflow` is called.
+///
+/// Tapping the outer `edge_zone` of the width turns the page: the left edge goes to the next
+/// page for [`ReadingDirection::Rtl`], the right edge for [`ReadingDirection::Ltr`]. Swipes pull
+/// the next page in from its side (to the right for `Rtl`). Tapping the middle calls
+/// `on_tap_center`. Going forward from the last page calls `on_complete` and stays on it. The
+/// next `prefetch` pages are prefetched with `whisker_image::prefetch`.
+///
+/// Page indexes in `initial_page`, `current` and `on_page_change` start at 0; page numbers in
+/// [`BalloonMeta::page`], [`BalloonOverflow::page`] and `a11y_page_label` start at 1.
+///
+/// For UI automation, `page_identifier` names the page (its label is `a11y_page_label`),
+/// `next_zone_identifier` / `prev_zone_identifier` the tap zones, and balloon `n` (1-based in
+/// reading order) is `{balloon_identifier_prefix}{n}` labelled with its dialogue.
+///
+/// ```ignore
+/// render! {
+///     MangaReader(
+///         pages: pages,
+///         balloons: balloons,
+///         dialogue: dialogue,
+///         direction: ReadingDirection::Rtl,
+///         writing: Writing::Vertical,
+///         font_family: "GenEiAntiqueN".to_string(),
+///         colors: MangaReaderColors { background: palette().ink_canvas, ..Default::default() },
+///         a11y_page_label: Callback::new(|(n, total)| format!("Page {n} of {total}")),
+///         page_identifier: "s03_page".to_string(),
+///         next_zone_identifier: "s03_next_zone".to_string(),
+///         balloon_identifier_prefix: "s03_balloon_".to_string(),
+///         on_page_change: Callback::new(move |index| controller.on_page_change(index)),
+///         on_complete: Callback::new(move |()| controller.complete()),
+///     )
+/// }
+/// ```
+#[component]
+pub fn manga_reader(
+    /// Pages in reading order.
+    pages: Signal<Vec<PageSource>>,
+    /// Balloons of every page.
+    #[prop(default = Vec::new().into())]
+    balloons: Signal<Vec<BalloonMeta>>,
+    /// Balloon id -> dialogue. Missing entries draw an empty balloon.
+    #[prop(default = HashMap::new().into())]
+    dialogue: Signal<HashMap<String, String>>,
+    #[prop(default = ReadingDirection::Rtl)] direction: ReadingDirection,
+    /// Writing mode of balloons whose own mode is [`Writing::Auto`].
+    #[prop(default = Writing::Vertical)]
+    writing: Writing,
+    /// Font family of the dialogue (registered with masamune-whisker-fonts). Empty uses the
+    /// platform font.
+    #[prop(default = String::new())]
+    font_family: String,
+    /// Smallest size as a share of each balloon's `base_size`.
+    #[prop(default = 0.7)]
+    min_scale: f32,
+    /// Shrink step, in layout units.
+    #[prop(default = 0.5)]
+    step: f32,
+    /// Page shown first (0-based). Ignored when `current` is given.
+    #[prop(default = 0)]
+    initial_page: usize,
+    /// Externally owned current page (0-based), to read or set the page from outside.
+    current: Option<RwSignal<usize>>,
+    /// Number of pages after the current one to prefetch.
+    #[prop(default = 2)]
+    prefetch: usize,
+    /// Page width / height used until the image reports its size.
+    #[prop(default = DEFAULT_PAGE_ASPECT)]
+    page_aspect: f32,
+    /// Width share of each side tap zone.
+    #[prop(default = 0.15)]
+    edge_zone: f32,
+    /// Page transition length; 0 switches instantly.
+    #[prop(default = DEFAULT_TRANSITION_MS)]
+    transition_ms: u32,
+    #[prop(default = MangaReaderColors::default())] colors: MangaReaderColors,
+    /// Draw the balloon outline and fill (turn off when the page art already has clean blank
+    /// balloons).
+    #[prop(default = true)]
+    draw_balloon_shapes: bool,
+    /// Extra styles of the reader's root (size, margins, ...). It fills its parent by default.
+    #[prop(default = Css::new().into())]
+    style: Signal<Css>,
+    /// Called with the new page index after the page changed.
+    on_page_change: Option<Callback<usize>>,
+    /// Called when the reader is moved forward from the last page.
+    on_complete: Option<Callback<()>>,
+    /// Called when the middle of the page is tapped.
+    on_tap_center: Option<Callback<()>>,
+    /// Called for each balloon whose text does not fit even at the minimum size.
+    on_overflow: Option<Callback<BalloonOverflow>>,
+    /// Called with `(index, error)` when a page image fails to load.
+    on_page_error: Option<Callback<(usize, String)>>,
+    /// Screen reader label of the page from `(page number, total)`; defaults to `"n/total"`.
+    a11y_page_label: Option<Callback<(usize, usize), String>>,
+    /// Accessibility identifier of the shown page.
+    page_identifier: Option<String>,
+    /// Accessibility identifier of the tap zone that goes to the next page.
+    next_zone_identifier: Option<String>,
+    /// Accessibility label of the next-page zone.
+    next_zone_label: Option<String>,
+    /// Accessibility identifier of the tap zone that goes to the previous page.
+    prev_zone_identifier: Option<String>,
+    /// Accessibility label of the previous-page zone.
+    prev_zone_label: Option<String>,
+    /// Balloon `n` (1-based reading order) gets the identifier `{prefix}{n}`.
+    balloon_identifier_prefix: Option<String>,
+) -> Element {
+    let current = current.unwrap_or_else(|| signal(initial_page));
+    let viewport = whisker::viewport().get_untracked();
+    let size = signal((viewport.width, viewport.height));
+    // Measured aspect ratios by page cache key.
+    let aspects = signal(HashMap::<String, f32>::new());
+    let total = computed(move || pages.get().len());
+    let page = computed(move || {
+        let list = pages.get();
+        let index = current.get().min(list.len().saturating_sub(1));
+        list.get(index).cloned()
+    });
+    let page_rect = computed(move || {
+        let (width, height) = size.get();
+        let aspect = page
+            .get()
+            .and_then(|p| aspects.with(|a| a.get(&p.cache_key).copied()))
+            .unwrap_or(page_aspect);
+        let r = contain_rect(width, height, aspect);
+        (r.x, r.y, r.width, r.height)
+    });
+
+    // Prefetch the next pages whenever the page or the list changes.
+    effect(move || {
+        let list = pages.get();
+        let urls: Vec<String> = prefetch_range(current.get(), list.len(), prefetch)
+            .map(|i| list[i].url.clone())
+            .collect();
+        if !urls.is_empty() {
+            whisker_image::prefetch(&urls, "");
+        }
+    });
+
+    let slide = AnimationController::new(AnimConfig::ease_out(transition_ms.max(1)));
+    slide.set_value(1.0);
+    // Signed start offset of the incoming page, as a share of the width.
+    let slide_from = signal(0.0_f32);
+    let navigate: Rc<dyn Fn(NavAction)> = {
+        let slide = slide.clone();
+        Rc::new(move |action: NavAction| {
+            if action == NavAction::Center {
+                if let Some(callback) = on_tap_center {
+                    callback.run(());
+                }
+                return;
+            }
+            match nav_step(current.get_untracked(), total.get_untracked(), action) {
+                Step::Page(index) => {
+                    // The incoming page comes from the side it lies on.
+                    let next_on_left = direction == ReadingDirection::Rtl;
+                    let from_left = (action == NavAction::Next) == next_on_left;
+                    slide_from.set(if from_left {
+                        -SLIDE_DISTANCE
+                    } else {
+                        SLIDE_DISTANCE
+                    });
+                    current.set(index);
+                    if transition_ms == 0 {
+                        slide.set_value(1.0);
+                    } else {
+                        slide.set_value(0.0);
+                        slide.forward();
+                    }
+                    if let Some(callback) = on_page_change {
+                        callback.run(index);
+                    }
+                }
+                Step::Complete => {
+                    if let Some(callback) = on_complete {
+                        callback.run(());
+                    }
+                }
+                Step::Stay => {}
+            }
+        })
+    };
+
+    let items = computed(move || {
+        let Some(_) = page.get() else {
+            return Vec::new();
+        };
+        let number = current.get().min(total.get().saturating_sub(1)) + 1;
+        let (x, y, width, height) = page_rect.get();
+        let image = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let texts = dialogue.get();
+        let mut on_page: Vec<BalloonMeta> = balloons
+            .get()
+            .into_iter()
+            .filter(|b| b.page == number)
+            .collect();
+        on_page.sort_by_key(|b| b.order);
+        on_page
+            .into_iter()
+            .enumerate()
+            .map(|(i, meta)| {
+                let text = texts.get(&meta.id).cloned().unwrap_or_default();
+                let writing = meta.writing.resolve(writing);
+                let rect = place(meta.rect, image);
+                let area = TextBox::inside(meta.shape, rect.width, rect.height);
+                let fit = fit_font_size(&text, area, writing, meta.base_size, min_scale, step);
+                let key = format!(
+                    "{}:{}:{:.1}:{:.1}:{:.1}:{:.1}:{:.2}:{}",
+                    number, meta.id, rect.x, rect.y, rect.width, rect.height, fit.font_size, text
+                );
+                BalloonItem {
+                    key,
+                    id: meta.id,
+                    page: number,
+                    number: i + 1,
+                    text,
+                    speaker: meta.speaker,
+                    writing,
+                    shape: meta.shape,
+                    rect,
+                    area,
+                    fit,
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+
+    let page_label = computed(move || {
+        let count = total.get();
+        let number = (current.get().min(count.saturating_sub(1))) + 1;
+        match a11y_page_label {
+            Some(callback) => callback.run((number, count)),
+            None => format!("{number}/{count}"),
+        }
+    });
+    let page_accessibility = {
+        let identifier = page_identifier.clone();
+        computed(move || {
+            let mut a11y = Accessibility::new()
+                .label(page_label.get())
+                .role(AccessibilityRole::Image);
+            if let Some(identifier) = &identifier {
+                a11y = a11y.identifier(identifier.clone());
+            }
+            a11y
+        })
+    };
+    let zone_accessibility = |identifier: Option<String>, label: Option<String>| {
+        let mut a11y = Accessibility::new();
+        if identifier.is_none() && label.is_none() {
+            return a11y.hidden(true);
+        }
+        a11y = a11y.role(AccessibilityRole::Button);
+        if let Some(identifier) = identifier {
+            a11y = a11y.identifier(identifier);
+        }
+        if let Some(label) = label {
+            a11y = a11y.label(label);
+        }
+        a11y
+    };
+    let next_a11y = zone_accessibility(next_zone_identifier.clone(), next_zone_label.clone());
+    let prev_a11y = zone_accessibility(prev_zone_identifier.clone(), prev_zone_label.clone());
+    let (left_a11y, right_a11y) = match direction {
+        ReadingDirection::Rtl => (next_a11y, prev_a11y),
+        ReadingDirection::Ltr => (prev_a11y, next_a11y),
+    };
+
+    let src = computed(move || page.get().map(|p| p.url).unwrap_or_default());
+    let on_load = move |event: ImageEvent| {
+        let (w, h) = (event.detail.width as f32, event.detail.height as f32);
+        if w > 0.0
+            && h > 0.0
+            && let Some(p) = page.get_untracked()
+        {
+            let aspect = w / h;
+            if aspects.with_untracked(|a| a.get(&p.cache_key).copied()) != Some(aspect) {
+                aspects.update(|a| {
+                    a.insert(p.cache_key, aspect);
+                });
+            }
+        }
+    };
+    let on_error = move |event: ImageEvent| {
+        if let Some(callback) = on_page_error {
+            callback.run((current.get_untracked(), event.error().to_string()));
+        }
+    };
+
+    let root_style = computed(move || {
+        css!(
+            flex_grow: 1.0,
+            position: PositionKind::Relative,
+            background_color: colors.background,
+        )
+        .overflow(Overflow::Hidden)
+        .merge(style.get())
+    });
+    let slide_value = slide.value();
+    let stage_style = computed(move || {
+        let v = slide_value.get();
+        let offset = slide_from.get() * (1.0 - v) * size.get().0;
+        fill()
+            .opacity(0.4 + 0.6 * v)
+            .transform(Transform::new().push(TransformFn::TranslateX(px(offset).into())))
+    });
+
+    // Swipe tracking on the root; taps on the zones still fire for short touches.
+    let touch_start = signal(None::<(f64, f64)>);
+    let on_touchstart = move |event: TouchEvent| {
+        touch_start.set(Some((event.detail.x, event.detail.y)));
+        if let Some(s) = event.size {
+            let next = (s.width as f32, s.height as f32);
+            if next.0 > 0.0 && size.get_untracked() != next {
+                size.set(next);
+            }
+        }
+    };
+    let on_touchend = {
+        let navigate = Rc::clone(&navigate);
+        move |event: TouchEvent| {
+            if let Some((x, y)) = touch_start.get_untracked() {
+                touch_start.set(None);
+                let (dx, dy) = ((event.detail.x - x) as f32, (event.detail.y - y) as f32);
+                if let Some(action) = swipe_action(dx, dy, direction) {
+                    navigate(action);
+                }
+            }
+        }
+    };
+    let on_touchcancel = move |_: TouchEvent| touch_start.set(None);
+
+    let zone_tap = |zone: Zone| {
+        let navigate = Rc::clone(&navigate);
+        move |_: TouchEvent| navigate(zone_action(zone, direction))
+    };
+    let (tap_left, tap_center, tap_right) = (
+        zone_tap(Zone::Left),
+        zone_tap(Zone::Center),
+        zone_tap(Zone::Right),
+    );
+    let edge = edge_zone.clamp(0.0, 0.5) * 100.0;
+    let left_style = css!(
+        position: PositionKind::Absolute,
+        left: px(0),
+        top: px(0),
+        bottom: px(0),
+        width: percent(edge),
+    );
+    let right_style = css!(
+        position: PositionKind::Absolute,
+        right: px(0),
+        top: px(0),
+        bottom: px(0),
+        width: percent(edge),
+    );
+    let center_style = css!(
+        position: PositionKind::Absolute,
+        left: percent(edge),
+        right: percent(edge),
+        top: px(0),
+        bottom: px(0),
+    );
+    let image_style = computed(move || {
+        let (x, y, width, height) = page_rect.get();
+        absolute(Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    });
+
+    let prefix = balloon_identifier_prefix.clone();
+    let family = font_family.clone();
+    // The controller lives as long as the reader.
+    let _keep = StoredValue::new(slide);
+
+    let element = render! {
+        View(
+            style: root_style,
+            on_touchstart: on_touchstart,
+            on_touchend: on_touchend,
+            on_touchcancel: on_touchcancel,
+        ) {
+            View(style: stage_style) {
+                View(style: image_style, accessibility: page_accessibility) {
+                    Image(
+                        src: src,
+                        mode: ImageMode::AspectFit,
+                        style: fill(),
+                        on_load: on_load,
+                        on_error: on_error,
+                    )
+                }
+                ForEach(
+                    each: move || items.get(),
+                    key: |item: &BalloonItem| item.key.clone(),
+                    children: move |item: ReadSignal<BalloonItem>| {
+                        let item = item.get_untracked();
+                        if !item.fit.fits && let Some(callback) = on_overflow {
+                            callback.run(BalloonOverflow {
+                                id: item.id.clone(),
+                                page: item.page,
+                                font_size: item.fit.font_size,
+                                box_width: item.area.width,
+                                box_height: item.area.height,
+                            });
+                        }
+                        let style = balloon_style(&item, colors, draw_balloon_shapes);
+                        let a11y = balloon_accessibility(&item, prefix.as_deref());
+                        let content = balloon_text(&item, &family, colors.text);
+                        render! {
+                            View(style: style, accessibility: a11y) {
+                                {content}
+                            }
+                        }
+                    },
+                )
+            }
+            View(style: left_style, accessibility: left_a11y, on_tap: tap_left)
+            View(style: center_style, accessibility: Accessibility::new().hidden(true), on_tap: tap_center)
+            View(style: right_style, accessibility: right_a11y, on_tap: tap_right)
+        }
+    };
+    whisker::runtime::view::observe_layout(
+        element,
+        Box::new(move |layout| {
+            let rect = layout.geometry.border_box;
+            let next = (rect.width, rect.height);
+            if next.0 > 0.0 && size.get_untracked() != next {
+                size.set(next);
+            }
+        }),
+    );
+    element
+}
