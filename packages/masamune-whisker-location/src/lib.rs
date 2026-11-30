@@ -181,7 +181,7 @@ pub struct AndroidLocationNotification {
     pub channel_name: String,
     pub title: String,
     pub text: String,
-    /// Drawable or mipmap resource name (`"mipmap/ic_notification"`); empty uses the app icon.
+    /// Drawable or mipmap resource name (`"mipmap/ic_notification"`); empty uses the app icon, or a system icon when the app has none.
     pub small_icon: String,
 }
 

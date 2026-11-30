@@ -460,8 +460,11 @@ internal object AudioSessions {
         return if (drawable != 0) drawable else resources.getIdentifier(entry, "mipmap", context.packageName)
     }
 
+    /** The configured icon, else the app icon, else a system icon: a notification without an icon is rejected. */
     private fun smallIcon(context: Context): Int =
-        resource(context, config.optString("smallIcon")).takeIf { it != 0 } ?: context.applicationInfo.icon
+        resource(context, config.optString("smallIcon")).takeIf { it != 0 }
+            ?: context.applicationInfo.icon.takeIf { it != 0 }
+            ?: android.R.drawable.ic_media_play.also { Log.w(TAG, "the app has no icon; using a system small icon") }
 
     private fun customIcon(context: Context, action: JSONObject): Int =
         resource(context, action.optString("androidIcon")).takeIf { it != 0 }

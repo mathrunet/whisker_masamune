@@ -83,10 +83,17 @@ class LocationForegroundService : Service() {
             .build()
     }
 
+    /** The configured icon, else the app icon, else a system icon: a notification without an icon is rejected. */
     private fun smallIcon(name: String): Int {
-        if (name.isEmpty()) return applicationInfo.icon
-        val (type, entry) = if (name.contains('/')) name.substringBefore('/') to name.substringAfter('/') else "drawable" to name
-        return resources.getIdentifier(entry, type, packageName).takeIf { it != 0 } ?: applicationInfo.icon
+        val configured = if (name.isEmpty()) {
+            0
+        } else {
+            val (type, entry) = if (name.contains('/')) name.substringBefore('/') to name.substringAfter('/') else "drawable" to name
+            resources.getIdentifier(entry, type, packageName)
+        }
+        return configured.takeIf { it != 0 }
+            ?: applicationInfo.icon.takeIf { it != 0 }
+            ?: android.R.drawable.ic_menu_mylocation.also { Log.w(TAG, "the app has no icon; using a system small icon") }
     }
 
     override fun onDestroy() {

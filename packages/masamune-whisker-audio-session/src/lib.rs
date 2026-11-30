@@ -41,7 +41,7 @@ pub struct AudioSessionConfig {
     pub channel_description: String,
     /// Android small icon of the media notification as a drawable or mipmap resource name
     /// (`"mipmap/ic_launcher_notification"` or `"ic_launcher_notification"`). Empty uses the app
-    /// icon.
+    /// icon, or a system icon when the app has none.
     pub small_icon: String,
 }
 

@@ -30,6 +30,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
@@ -50,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object LocalNotifications {
+    private const val TAG = "MasamuneLocalNotification"
     private const val SCHEDULES = "MasamuneWhiskerLocalNotification.schedules"
     private const val CONFIG = "MasamuneWhiskerLocalNotification.config"
     private const val CHANNELS = "MasamuneWhiskerLocalNotification.channels"
@@ -275,7 +277,10 @@ internal object LocalNotifications {
         }
     }
 
-    /** The small icon: configure's smallIcon (a whisker-asset URI or file path), or the app icon if unset. */
+    /**
+     * The small icon: configure's smallIcon (a whisker-asset URI or file path), else the app icon, else a system icon
+     * (a notification without an icon is rejected).
+     */
     private fun smallIcon(context: Context): IconCompat {
         val path = config(context).optString("smallIcon")
         if (path.isNotBlank()) {
@@ -293,7 +298,10 @@ internal object LocalNotifications {
             } catch (_: Throwable) {
             }
         }
-        return IconCompat.createWithResource(context, context.applicationInfo.icon)
+        val appIcon = context.applicationInfo.icon
+        if (appIcon != 0) return IconCompat.createWithResource(context, appIcon)
+        Log.w(TAG, "the app has no icon; using a system small icon")
+        return IconCompat.createWithResource(context, android.R.drawable.ic_dialog_info)
     }
 
     fun show(context: Context, id: String) {

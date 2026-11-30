@@ -104,7 +104,7 @@ pub struct NotificationConfig<'a> {
     pub channel_id: &'a str,
     pub channel_name: &'a str,
     pub channel_description: &'a str,
-    /// Small icon (a path resolved with `whisker_asset::resolve`). `None` uses the app icon.
+    /// Small icon (a path resolved with `whisker_asset::resolve`). `None` uses the app icon, or a system icon when the app has none.
     pub small_icon: Option<String>,
 }
 
