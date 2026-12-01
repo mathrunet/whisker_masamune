@@ -1,6 +1,6 @@
 //! Platform-independent state of one voice input: chunking, the noise gate, client-side turn
-//! detection, the transcript order, the final commit and the timeouts. The session feeds it events
-//! and carries out what it returns.
+//! detection (OpenAI) or silence skipping (Vertex AI), the transcript order, the final commit and
+//! the timeouts. The session feeds it events and carries out what it returns.
 // Without the `voice` feature it is compiled for the unit tests only.
 #![cfg_attr(not(feature = "voice"), allow(dead_code))]
 
@@ -9,9 +9,11 @@ use std::collections::{HashSet, VecDeque};
 use serde_json::Value;
 
 use super::protocol::{
-    AiDebugSpeechClientConfig, IGNORED_ERROR_CODES, NoiseGate, SESSION_UPDATE_EVENT_ID,
-    ServerMessage, TurnDetector, append_message, apply_replacements, chunk_bytes, commit_message,
-    db_to_rms, join_transcripts, parse_server_message, session_update_message,
+    AiDebugSpeechClientConfig, AiDebugSpeechProvider, AiDebugTranscriptionMode,
+    IGNORED_ERROR_CODES, NoiseGate, SESSION_UPDATE_EVENT_ID, ServerMessage, SilenceSkipper,
+    TurnDetector, VertexMessage, append_message, apply_replacements, chunk_bytes, commit_message,
+    db_to_rms, join_transcripts, parse_server_message, parse_vertex_message,
+    session_update_message, strip_hallucinations, vertex_audio_end_message, vertex_audio_message,
 };
 
 /// How long to wait for the outstanding transcripts after the final commit.
@@ -129,8 +131,81 @@ impl TranscriptAssembler {
     }
 }
 
+/// Interim and committed text of Vertex AI (`createVertexTranscriptTracker` of the web client).
+///
+/// In SMART mode `inputTranscription` is the whole session so far and may revise earlier turns, so
+/// while recording it is only shown (as the interim text) and it is committed when the user stops.
+/// In VERBATIM mode it is the current turn and is committed at once.
+struct VertexTranscripts {
+    smart: bool,
+    committed: String,
+    /// The text shown last; it is committed if the session ends without a final text.
+    last_partial: String,
+}
+
+impl VertexTranscripts {
+    fn new(mode: AiDebugTranscriptionMode) -> Self {
+        Self {
+            smart: mode == AiDebugTranscriptionMode::Smart,
+            committed: String::new(),
+            last_partial: String::new(),
+        }
+    }
+
+    fn partial(&mut self, text: String) -> Vec<Transcript> {
+        if text.is_empty() || text == self.last_partial {
+            return Vec::new();
+        }
+        self.last_partial = text.clone();
+        vec![Transcript::Partial(text)]
+    }
+
+    fn interim(&mut self, text: &str) -> Vec<Transcript> {
+        let piece = strip_hallucinations(text.trim());
+        let text = if self.smart {
+            join_transcripts([self.committed.as_str(), piece.as_str()])
+        } else {
+            piece
+        };
+        self.partial(text)
+    }
+
+    fn final_text(&mut self, text: &str, stopping: bool) -> Vec<Transcript> {
+        let piece = strip_hallucinations(text.trim());
+        if !self.smart {
+            self.last_partial.clear();
+            return vec![Transcript::Committed(piece)];
+        }
+        if !piece.is_empty() {
+            self.committed = piece;
+        } else if self.committed.is_empty() {
+            // The first turn was empty (noise only): clear the interim text.
+            self.last_partial.clear();
+            return vec![Transcript::Committed(String::new())];
+        }
+        if stopping {
+            self.last_partial.clear();
+            return vec![Transcript::Committed(std::mem::take(&mut self.committed))];
+        }
+        let committed = self.committed.clone();
+        self.partial(committed)
+    }
+
+    /// Commits what is shown when the session ends without a final text.
+    fn leftover(&mut self) -> Option<Transcript> {
+        self.committed.clear();
+        let text = std::mem::take(&mut self.last_partial);
+        (!text.is_empty()).then_some(Transcript::Committed(text))
+    }
+}
+
 pub(crate) struct VoiceCore {
     sample_rate: u32,
+    /// Vertex AI state; `None` for OpenAI.
+    vertex: Option<VertexTranscripts>,
+    skipper: SilenceSkipper,
+    /// Vertex AI: audio was sent (or queued), so a final text may come after the stop.
+    vertex_audio_sent: bool,
     session_update: Option<String>,
     client: AiDebugSpeechClientConfig,
     gate: NoiseGate,
@@ -156,6 +231,7 @@ pub(crate) struct VoiceCore {
 
 impl VoiceCore {
     pub(crate) fn new(
+        provider: AiDebugSpeechProvider,
         sample_rate: u32,
         session_update: Option<Value>,
         client: AiDebugSpeechClientConfig,
@@ -165,9 +241,20 @@ impl VoiceCore {
             client.commit_silence_ms,
             gate.threshold_db().map_or(0.0, db_to_rms),
         );
+        let vertex = match provider {
+            AiDebugSpeechProvider::OpenAi => None,
+            AiDebugSpeechProvider::Vertex(mode) => Some(VertexTranscripts::new(mode)),
+        };
         Self {
             sample_rate,
-            session_update: session_update.as_ref().and_then(session_update_message),
+            // Vertex AI is set up by the relay.
+            session_update: match vertex {
+                None => session_update.as_ref().and_then(session_update_message),
+                Some(_) => None,
+            },
+            vertex,
+            skipper: SilenceSkipper::new(),
+            vertex_audio_sent: false,
             client,
             gate,
             turns,
@@ -233,10 +320,28 @@ impl VoiceCore {
         out
     }
 
-    /// Gates one chunk, sends it and commits when the turn detector says so.
+    /// Gates one chunk, sends it and commits when the turn detector says so. Vertex AI detects
+    /// the turns itself: the chunk is sent only around speech.
     fn chunk(&mut self, pcm: &[u8], now: i64, out: &mut Vec<Output>) {
         let (pcm, rms) = self.gate.apply(pcm);
         let commit = self.turns.push(rms);
+        if self.vertex.is_some() {
+            // Skipped silence still counts as audio arriving (for the idle timeout).
+            if self.connected {
+                self.last_sent = now;
+            }
+            let speaking = self.turns.is_speaking();
+            for chunk in self.skipper.push(pcm, speaking) {
+                self.vertex_audio_sent = true;
+                self.send(
+                    vertex_audio_message(&chunk, self.sample_rate),
+                    false,
+                    now,
+                    out,
+                );
+            }
+            return;
+        }
         self.send(append_message(&pcm), false, now, out);
         if commit {
             self.commit(now, out);
@@ -279,6 +384,22 @@ impl VoiceCore {
             let chunk: Vec<u8> = self.pending.drain(..take).collect();
             self.chunk(&chunk, now, &mut out);
         }
+        if self.vertex.is_some() {
+            self.turns.reset();
+            if !self.vertex_audio_sent {
+                // Nothing was sent: no text will come.
+                return self.finish(out);
+            }
+            // Vertex AI answers the end of the audio with the final text.
+            self.send(vertex_audio_end_message(), false, now, &mut out);
+            let wait = if self.connected {
+                STOP_TIMEOUT_MS
+            } else {
+                CONNECT_TIMEOUT_MS + STOP_TIMEOUT_MS
+            };
+            self.stop_deadline = Some(now + wait);
+            return out;
+        }
         if self.turns.has_speech() {
             self.commit(now, &mut out);
         }
@@ -296,8 +417,10 @@ impl VoiceCore {
     }
 
     /// While stopping, finishes once every commit was acknowledged and every turn completed.
+    /// Vertex AI settles with the final text instead (see [`Self::vertex_server`]).
     fn finish_if_settled(&mut self, out: Vec<Output>) -> Vec<Output> {
-        if self.stopped_at.is_some()
+        if self.vertex.is_none()
+            && self.stopped_at.is_some()
             && self.connected
             && self.awaiting_commits == 0
             && self.transcripts.pending_count() == 0
@@ -311,6 +434,9 @@ impl VoiceCore {
     pub(crate) fn server(&mut self, raw: &str, now: i64) -> Vec<Output> {
         if self.done {
             return Vec::new();
+        }
+        if self.vertex.is_some() {
+            return self.vertex_server(raw, now);
         }
         let transcripts = match parse_server_message(raw) {
             ServerMessage::Delta { item_id, text } => self.transcripts.delta(&item_id, &text),
@@ -342,6 +468,39 @@ impl VoiceCore {
             }
             ServerMessage::Other => return Vec::new(),
         };
+        let out = self.show(transcripts, now);
+        self.finish_if_settled(out)
+    }
+
+    /// A text frame from the Vertex AI relay.
+    fn vertex_server(&mut self, raw: &str, now: i64) -> Vec<Output> {
+        // The audio end went out (directly, or with the queue on connecting).
+        let stopping = self.stopped_at.is_some() && self.connected;
+        let Some(vertex) = self.vertex.as_mut() else {
+            return Vec::new();
+        };
+        let transcripts = match parse_vertex_message(raw) {
+            VertexMessage::Interim(text) => vertex.interim(&text),
+            VertexMessage::Final(text) => vertex.final_text(&text, stopping),
+            VertexMessage::Error { code, text } => {
+                return self.finish(vec![Output::Error(format!(
+                    "音声入力でエラーが起きました: {text}（{code}）"
+                ))]);
+            }
+            VertexMessage::Other => return Vec::new(),
+        };
+        let has_final = transcripts
+            .iter()
+            .any(|transcript| matches!(transcript, Transcript::Committed(_)));
+        let out = self.show(transcripts, now);
+        if stopping && has_final {
+            return self.finish(out);
+        }
+        out
+    }
+
+    /// Outputs for transcripts, with the replacements applied.
+    fn show(&mut self, transcripts: Vec<Transcript>, now: i64) -> Vec<Output> {
         let mut out = Vec::new();
         for transcript in transcripts {
             match transcript {
@@ -362,7 +521,7 @@ impl VoiceCore {
                 }
             }
         }
-        self.finish_if_settled(out)
+        out
     }
 
     /// Restarts the auto stop countdown when the shown text changes.
@@ -428,6 +587,11 @@ impl VoiceCore {
 
     fn finish(&mut self, mut out: Vec<Output>) -> Vec<Output> {
         self.done = true;
+        // Vertex AI: keep the text shown so far when no final text came (timeout, closed socket).
+        if let Some(leftover) = self.vertex.as_mut().and_then(VertexTranscripts::leftover) {
+            let now = self.last_sent;
+            out.extend(self.show(vec![leftover], now));
+        }
         out.push(Output::Finish);
         out
     }
@@ -458,7 +622,7 @@ mod tests {
     }
 
     fn core() -> VoiceCore {
-        VoiceCore::new(24_000, None, client())
+        VoiceCore::new(AiDebugSpeechProvider::OpenAi, 24_000, None, client())
     }
 
     fn sent(outputs: &[Output]) -> Vec<Value> {
@@ -523,7 +687,12 @@ mod tests {
     #[test]
     fn sends_the_session_update_first_then_the_buffered_audio() {
         let update = json!({ "type": "session.update", "session": { "type": "transcription" } });
-        let mut core = VoiceCore::new(24_000, Some(update), client());
+        let mut core = VoiceCore::new(
+            AiDebugSpeechProvider::OpenAi,
+            24_000,
+            Some(update),
+            client(),
+        );
         assert!(core.audio(&[1; CHUNK + 200], 0).is_empty());
         let messages = sent(&core.connected(10));
         assert_eq!(messages.len(), 2);
@@ -566,6 +735,7 @@ mod tests {
     #[test]
     fn the_noise_gate_silences_quiet_chunks() {
         let mut core = VoiceCore::new(
+            AiDebugSpeechProvider::OpenAi,
             24_000,
             None,
             AiDebugSpeechClientConfig {
@@ -626,6 +796,7 @@ mod tests {
     #[test]
     fn applies_replacements() {
         let mut core = VoiceCore::new(
+            AiDebugSpeechProvider::OpenAi,
             24_000,
             None,
             AiDebugSpeechClientConfig {
@@ -778,6 +949,7 @@ mod tests {
     #[test]
     fn stops_automatically_when_the_text_stays_the_same() {
         let mut core = VoiceCore::new(
+            AiDebugSpeechProvider::OpenAi,
             24_000,
             None,
             AiDebugSpeechClientConfig {
@@ -855,5 +1027,202 @@ mod tests {
             core.tick(CONNECT_TIMEOUT_MS + STOP_TIMEOUT_MS),
             vec![Output::Finish]
         );
+    }
+
+    /// 16 kHz: 3200 bytes per 100 ms chunk.
+    const VERTEX_CHUNK: usize = 3200;
+
+    fn vertex_core(mode: AiDebugTranscriptionMode) -> VoiceCore {
+        VoiceCore::new(
+            AiDebugSpeechProvider::Vertex(mode),
+            16_000,
+            Some(json!({ "type": "session.update" })),
+            client(),
+        )
+    }
+
+    fn vertex_loud() -> Vec<u8> {
+        (0..VERTEX_CHUNK / 2)
+            .flat_map(|_| 8000i16.to_le_bytes())
+            .collect()
+    }
+
+    fn interim(text: &str) -> String {
+        json!({ "serverContent": { "interimInputTranscription": { "text": text } } }).to_string()
+    }
+
+    fn final_text(text: &str) -> String {
+        json!({ "serverContent": { "inputTranscription": { "text": text } } }).to_string()
+    }
+
+    fn is_audio_end(message: &Value) -> bool {
+        message["realtimeInput"]["audioStreamEnd"] == true
+    }
+
+    #[test]
+    fn vertex_sends_realtime_input_only_around_speech() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        // No session update: the relay sets the session up.
+        assert!(core.connected(0).is_empty());
+        // Silence is not sent.
+        for _ in 0..5 {
+            assert!(sent(&core.audio(&vec![0; VERTEX_CHUNK], 0)).is_empty());
+        }
+        // Speech is sent with the 300 ms before it, as 16 kHz realtimeInput, never as OpenAI events.
+        let messages = sent(&core.audio(&vertex_loud(), 0));
+        assert_eq!(messages.len(), 4);
+        for message in &messages {
+            assert_eq!(
+                message["realtimeInput"]["audio"]["mimeType"],
+                "audio/pcm;rate=16000"
+            );
+            assert!(message.get("type").is_none());
+        }
+        // No commits after a turn either: Vertex AI detects the turns.
+        let out = core.audio(&vec![0; VERTEX_CHUNK * 10], 0);
+        assert!(
+            sent(&out)
+                .iter()
+                .all(|message| message.get("type").is_none())
+        );
+    }
+
+    #[test]
+    fn vertex_smart_shows_the_session_text_and_commits_it_on_stop() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        core.audio(&vertex_loud(), 0);
+        assert!(core.server(r#"{"setupComplete":{}}"#, 0).is_empty());
+        assert_eq!(
+            core.server(&interim("こん"), 0),
+            vec![Output::Partial("こん".into())]
+        );
+        // A final text while recording is the whole session: shown, not committed yet.
+        assert_eq!(
+            core.server(&final_text("こんにちは。"), 0),
+            vec![Output::Partial("こんにちは。".into())]
+        );
+        assert_eq!(
+            core.server(&interim("Flutter"), 0),
+            vec![Output::Partial("こんにちは。Flutter".into())]
+        );
+        let out = core.stop(&[], 100);
+        assert!(is_audio_end(sent(&out).last().unwrap()));
+        assert!(!out.contains(&Output::Finish));
+        assert_eq!(
+            core.server(&final_text("こんにちは。Flutterです。"), 200),
+            vec![
+                Output::Partial(String::new()),
+                Output::Committed("こんにちは。Flutterです。".into()),
+                Output::Finish,
+            ]
+        );
+    }
+
+    #[test]
+    fn vertex_verbatim_commits_each_turn() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Verbatim);
+        core.connected(0);
+        core.audio(&vertex_loud(), 0);
+        assert_eq!(
+            core.server(&interim("one"), 0),
+            vec![Output::Partial("one".into())]
+        );
+        assert_eq!(
+            core.server(&final_text("one"), 0),
+            vec![
+                Output::Partial(String::new()),
+                Output::Committed("one".into())
+            ]
+        );
+        // A made-up sentence alone only clears the interim text.
+        assert_eq!(
+            core.server(&final_text("ご視聴ありがとうございました"), 0),
+            vec![Output::Partial(String::new())]
+        );
+    }
+
+    #[test]
+    fn vertex_keeps_the_shown_text_without_a_final_text() {
+        // The stop times out.
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        core.audio(&vertex_loud(), 0);
+        core.server(&interim("こんにちは"), 0);
+        core.stop(&[], 0);
+        assert!(core.tick(STOP_TIMEOUT_MS - 1).is_empty());
+        assert_eq!(
+            core.tick(STOP_TIMEOUT_MS),
+            vec![
+                Output::Partial(String::new()),
+                Output::Committed("こんにちは".into()),
+                Output::Finish,
+            ]
+        );
+
+        // The relay closes the socket while recording.
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        core.audio(&vertex_loud(), 0);
+        core.server(&interim("途中"), 0);
+        let out = core.closed(Some("upstream_error".into()));
+        assert!(matches!(&out[0], Output::Error(message) if message.contains("upstream_error")));
+        assert!(out.contains(&Output::Committed("途中".into())));
+        assert_eq!(out.last(), Some(&Output::Finish));
+    }
+
+    #[test]
+    fn vertex_relay_errors_finish_with_the_message() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        let out = core.server(
+            r#"{"error":{"code":"model_or_policy","message":"Vertex AI のモデルを確認してください"}}"#,
+            0,
+        );
+        assert_eq!(
+            out,
+            vec![
+                Output::Error(
+                    "音声入力でエラーが起きました: Vertex AI のモデルを確認してください（model_or_policy）"
+                        .into()
+                ),
+                Output::Finish,
+            ]
+        );
+    }
+
+    #[test]
+    fn vertex_stop_without_speech_finishes_at_once() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        core.audio(&vec![0; VERTEX_CHUNK * 3], 0);
+        assert_eq!(core.stop(&[], 0), vec![Output::Finish]);
+    }
+
+    #[test]
+    fn vertex_stopping_before_connecting_sends_the_audio_end_with_the_queue() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.audio(&vertex_loud(), 0);
+        assert!(core.stop(&[], 0).is_empty());
+        let messages = sent(&core.connected(500));
+        assert_eq!(messages.len(), 2);
+        assert!(is_audio_end(&messages[1]));
+        assert_eq!(
+            core.server(&final_text("はい"), 600),
+            vec![
+                Output::Partial(String::new()),
+                Output::Committed("はい".into()),
+                Output::Finish,
+            ]
+        );
+    }
+
+    #[test]
+    fn vertex_silence_keeps_the_session_alive() {
+        let mut core = vertex_core(AiDebugTranscriptionMode::Smart);
+        core.connected(0);
+        // Nothing is sent while silent, but the microphone is running: no idle timeout.
+        core.audio(&vec![0; VERTEX_CHUNK], IDLE_TIMEOUT_MS);
+        assert!(core.tick(IDLE_TIMEOUT_MS + 1).is_empty());
     }
 }

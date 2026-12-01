@@ -1,9 +1,12 @@
 //! One voice input from the microphone button to the last committed transcript
 //! (`AIDebugVoiceSession` of the Flutter package).
 //!
-//! SamuraiAI issues an ephemeral OpenAI key; the app captures the microphone with
-//! `masamune-whisker-audio-capture` and streams 24 kHz PCM16 straight to the OpenAI Realtime
-//! transcription session (`gpt-live-transcribe`). SamuraiAI never relays audio.
+//! SamuraiAI answers the token request with the provider chosen in its settings. For OpenAI it
+//! issues an ephemeral key and the app streams 24 kHz PCM16 straight to the Realtime transcription
+//! session (`gpt-live-transcribe`). For Google Cloud Vertex AI it issues a one-time ticket for its
+//! `/ws/speech-live` relay and the app streams 16 kHz PCM16 as `realtimeInput`
+//! (`gemini-3.5-transcribe-live`). The microphone is captured with
+//! `masamune-whisker-audio-capture`.
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -177,6 +180,7 @@ impl Session {
         );
 
         let mut core = VoiceCore::new(
+            token.provider,
             token.sample_rate,
             token.session_update.clone(),
             token.client.clone(),

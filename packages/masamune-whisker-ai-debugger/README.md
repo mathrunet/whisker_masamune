@@ -108,20 +108,29 @@ tokens, `token=` / `password=`-style assignments and email addresses) and trunca
 
 With the `voice` feature the prompt panel gets a microphone button (accessibility label
 `AI debugger voice input`, shared with the Flutter package). Tap it to dictate into the
-instruction field and tap again to stop: SamuraiAI issues an ephemeral OpenAI key for a Realtime
-transcription session with `gpt-live-transcribe`
-(`POST /api/app-debug/runs/{runId}/speech-token`), the app connects to OpenAI with the key as a
-WebSocket subprotocol and streams 24 kHz PCM16 straight to it (SamuraiAI never relays audio). The
-interim transcript is shown faintly under the field and committed sentences are appended to it (a
-space is added only between ASCII words). Register the OpenAI API key in SamuraiAI
-(Settings → Voice input) first; without it the panel says so.
+instruction field and tap again to stop. SamuraiAI answers
+`POST /api/app-debug/runs/{runId}/speech-token` with the provider chosen in Settings → Voice input:
 
-Like SamuraiAI's web client, the app ends each turn itself (`gpt-live-transcribe` has no server
-VAD): after speech, a silence of `commitSilenceMs` sends `input_audio_buffer.commit`. The other
-settings of SamuraiAI's voice input apply as well: the noise gate (`noiseGateDb`), the automatic
-stop when the text has not changed for `autoStopSilenceSec` seconds (0 disables it) and the
-reading → spelling replacements of the key terms (`Flutter = フラッター`). Stopping commits the
-last turn and waits up to 3 seconds for the outstanding transcripts.
+- **Google Cloud Vertex AI** (`provider: "vertex"`, `gemini-3.5-transcribe-live`): a one-time
+  ticket for SamuraiAI's `/ws/speech-live` relay. The app streams 16 kHz PCM16 as `realtimeInput`
+  and sends `audioStreamEnd` when stopped. Vertex AI detects the turns itself; the app sends audio
+  only around speech (silence is skipped after 2 seconds, with 300 ms of pre-roll when speech
+  resumes) and drops well-known made-up sentences that stand alone ("ご視聴ありがとうございました").
+  In `SMART` mode the committed text covers the whole session and is inserted when you stop; in
+  `VERBATIM` mode each turn is inserted as it completes.
+- **OpenAI** (`provider: "openai"`, `gpt-live-transcribe`): an ephemeral key. The app connects to
+  OpenAI with the key as a WebSocket subprotocol and streams 24 kHz PCM16 straight to it.
+
+The interim transcript is shown faintly under the field and committed sentences are appended to it
+(a space is added only between ASCII words). Register the provider's credentials in SamuraiAI
+(Settings → Voice input) first; without them the panel says so.
+
+With OpenAI the app ends each turn itself (`gpt-live-transcribe` has no server VAD): after speech,
+a silence of `commitSilenceMs` sends `input_audio_buffer.commit`. The other settings of SamuraiAI's
+voice input apply to both providers: the noise gate (`noiseGateDb`), the automatic stop when the
+text has not changed for `autoStopSilenceSec` seconds (0 disables it) and the reading → spelling
+replacements of the key terms (`Flutter = フラッター`). Stopping waits up to 3 seconds for the
+outstanding transcripts; with Vertex AI the text shown so far is kept if none arrives.
 
 The feature pulls in `masamune-whisker-audio-capture` (the microphone native module) and a
 WebSocket client (tokio-tungstenite on iOS / Android, `web_sys::WebSocket` on the web).

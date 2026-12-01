@@ -1,8 +1,12 @@
-//! OpenAI Realtime transcription (`gpt-live-transcribe`) messages, the client-side turn detection
-//! and noise gate, and the rules for joining, replacing and inserting text, shared with the Flutter
+//! Messages of the two transcription providers SamuraiAI hands out — OpenAI Realtime
+//! (`gpt-live-transcribe`) and Google Cloud Vertex AI Live (`gemini-3.5-transcribe-live`, through
+//! SamuraiAI's `/ws/speech-live` relay) — the client-side turn detection, noise gate and silence
+//! skipping, and the rules for joining, replacing and inserting text, shared with the Flutter
 //! package (`AIDebugVoiceProtocol`) and SamuraiAI's web client (`realtimeSpeech.js`).
 // Without the `voice` feature only the token and the insertion rule are used.
 #![cfg_attr(not(feature = "voice"), allow(dead_code))]
+
+use std::collections::VecDeque;
 
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -24,6 +28,8 @@ pub(crate) const IGNORED_ERROR_CODES: [&str; 1] = ["input_audio_buffer_commit_em
 
 /// The Realtime API takes 24 kHz PCM16 only.
 const DEFAULT_SAMPLE_RATE: u32 = 24_000;
+/// The Vertex AI Live API takes 16 kHz PCM16.
+const VERTEX_SAMPLE_RATE: u32 = 16_000;
 const DEFAULT_COMMIT_SILENCE_MS: u32 = 700;
 const COMMIT_SILENCE_MIN_MS: u32 = 200;
 const COMMIT_SILENCE_MAX_MS: u32 = 5_000;
@@ -86,19 +92,41 @@ impl AiDebugSpeechClientConfig {
     }
 }
 
+/// How Vertex AI reports the committed text (`client.transcriptionMode` of the token).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiDebugTranscriptionMode {
+    /// `inputTranscription` is the whole session so far (earlier turns may be revised).
+    Smart,
+    /// `inputTranscription` is the text of the current turn only.
+    Verbatim,
+}
+
+/// The transcription server the token connects to (`provider` of the token).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiDebugSpeechProvider {
+    /// OpenAI Realtime, connected directly with an ephemeral key.
+    OpenAi,
+    /// Google Cloud Vertex AI Live, through SamuraiAI's `/ws/speech-live` relay.
+    Vertex(AiDebugTranscriptionMode),
+}
+
 /// Connection information returned by `POST /api/app-debug/runs/{runId}/speech-token`.
 ///
-/// `protocols` carries the ephemeral key, so `Debug` hides it together with `url`.
+/// `protocols` (OpenAI) and `url` (the relay ticket of Vertex AI) carry credentials, so `Debug`
+/// hides them.
 #[derive(Clone, PartialEq)]
 pub struct AiDebugSpeechToken {
-    /// OpenAI Realtime WebSocket URL (`wss://api.openai.com/v1/realtime?intent=transcription`).
+    /// Which protocol the socket speaks.
+    pub provider: AiDebugSpeechProvider,
+    /// OpenAI Realtime WebSocket URL (`wss://api.openai.com/v1/realtime?intent=transcription`) or
+    /// SamuraiAI's relay (`wss://<host>/ws/speech-live?ticket=...`).
     pub url: String,
-    /// WebSocket subprotocols, including `openai-insecure-api-key.<ephemeral key>`.
+    /// WebSocket subprotocols, including `openai-insecure-api-key.<ephemeral key>` (OpenAI only).
     pub protocols: Vec<String>,
-    /// `session.update` message sent again after connecting.
+    /// `session.update` message sent again after connecting (OpenAI only).
     pub session_update: Option<Value>,
     pub model_id: Option<String>,
-    /// Sample rate of the PCM16 audio to send (24000).
+    /// Sample rate of the PCM16 audio to send (24000 for OpenAI, 16000 for Vertex AI).
     pub sample_rate: u32,
     /// Client-side settings (turn detection, noise gate, auto stop, replacements).
     pub client: AiDebugSpeechClientConfig,
@@ -109,6 +137,7 @@ pub struct AiDebugSpeechToken {
 impl std::fmt::Debug for AiDebugSpeechToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AiDebugSpeechToken")
+            .field("provider", &self.provider)
             .field("url", &"[REDACTED]")
             .field("protocols", &"[REDACTED]")
             .field("session_update", &self.session_update.is_some())
@@ -131,11 +160,31 @@ impl AiDebugSpeechToken {
                 ));
             }
         };
+        let client_json = json.get("client").and_then(Value::as_object);
+        // Older SamuraiAI versions send no provider: they only issue OpenAI keys.
+        let provider = match json.get("provider").and_then(Value::as_str) {
+            Some("vertex") => AiDebugSpeechProvider::Vertex(
+                match client_json
+                    .and_then(|client| client.get("transcriptionMode"))
+                    .and_then(Value::as_str)
+                {
+                    Some(mode) if mode.eq_ignore_ascii_case("verbatim") => {
+                        AiDebugTranscriptionMode::Verbatim
+                    }
+                    _ => AiDebugTranscriptionMode::Smart,
+                },
+            ),
+            _ => AiDebugSpeechProvider::OpenAi,
+        };
+        let default_sample_rate = match provider {
+            AiDebugSpeechProvider::OpenAi => DEFAULT_SAMPLE_RATE,
+            AiDebugSpeechProvider::Vertex(_) => VERTEX_SAMPLE_RATE,
+        };
         let sample_rate = json
             .get("sampleRate")
             .and_then(Value::as_f64)
             .filter(|rate| *rate > 0.0)
-            .map_or(DEFAULT_SAMPLE_RATE, |rate| rate as u32);
+            .map_or(default_sample_rate, |rate| rate as u32);
         let protocols = match json.get("protocols") {
             Some(Value::Array(protocols)) => protocols
                 .iter()
@@ -149,11 +198,12 @@ impl AiDebugSpeechToken {
             .get("sessionUpdate")
             .filter(|value| value.is_object())
             .cloned();
-        let client = match json.get("client") {
-            Some(Value::Object(client)) => AiDebugSpeechClientConfig::from_json(client),
-            _ => AiDebugSpeechClientConfig::default(),
-        };
+        let client = client_json.map_or_else(
+            AiDebugSpeechClientConfig::default,
+            AiDebugSpeechClientConfig::from_json,
+        );
         Ok(Self {
+            provider,
             url,
             protocols,
             session_update,
@@ -194,6 +244,74 @@ pub(crate) fn session_update_message(session_update: &Value) -> Option<String> {
     let mut message = session_update.as_object()?.clone();
     message.insert("event_id".into(), SESSION_UPDATE_EVENT_ID.into());
     Some(Value::Object(message).to_string())
+}
+
+/// A Vertex AI `realtimeInput` message for PCM16 LE mono `pcm`.
+pub(crate) fn vertex_audio_message(pcm: &[u8], sample_rate: u32) -> String {
+    json!({
+        "realtimeInput": {
+            "audio": {
+                "mimeType": format!("audio/pcm;rate={sample_rate}"),
+                "data": base64::engine::general_purpose::STANDARD.encode(pcm),
+            },
+        },
+    })
+    .to_string()
+}
+
+/// The Vertex AI message that ends the audio (the user stopped).
+pub(crate) fn vertex_audio_end_message() -> String {
+    json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()
+}
+
+/// A message received from Vertex AI through the relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum VertexMessage {
+    /// Interim text of the current turn (replaces the previous interim text).
+    Interim(String),
+    /// Committed text (the whole session in SMART mode, the current turn in VERBATIM mode).
+    Final(String),
+    /// An error from the relay (`{ error: { code, message } }`) or Vertex AI.
+    Error { code: String, text: String },
+    /// `setupComplete` and everything else.
+    Other,
+}
+
+pub(crate) fn parse_vertex_message(raw: &str) -> VertexMessage {
+    let Ok(Value::Object(message)) = serde_json::from_str::<Value>(raw) else {
+        return VertexMessage::Other;
+    };
+    if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
+        let code = match error.get("code") {
+            Some(Value::String(code)) if !code.is_empty() => code.clone(),
+            Some(Value::Number(code)) => code.to_string(),
+            _ => "error".into(),
+        };
+        let text = error
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("音声認識でエラーが起きました")
+            .to_owned();
+        return VertexMessage::Error { code, text };
+    }
+    let Some(content) = message.get("serverContent").and_then(Value::as_object) else {
+        return VertexMessage::Other;
+    };
+    let text = |key: &str| {
+        content
+            .get(key)
+            .and_then(|value| value.get("text"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    if let Some(text) = text("inputTranscription") {
+        return VertexMessage::Final(text);
+    }
+    if let Some(text) = text("interimInputTranscription") {
+        return VertexMessage::Interim(text);
+    }
+    VertexMessage::Other
 }
 
 /// A message received from the transcription server.
@@ -357,6 +475,7 @@ pub(crate) struct TurnDetector {
     noise_floor: f64,
     speech_ms: u32,
     silence_ms: u32,
+    last_speaking: bool,
 }
 
 impl TurnDetector {
@@ -368,12 +487,14 @@ impl TurnDetector {
             noise_floor: 0.005,
             speech_ms: 0,
             silence_ms: 0,
+            last_speaking: false,
         }
     }
 
     /// Feeds the level of one chunk; true when a commit should be sent now.
     pub(crate) fn push(&mut self, rms: f64) -> bool {
         let speaking = rms >= self.min_rms.max(self.noise_floor * NOISE_FLOOR_FACTOR);
+        self.last_speaking = speaking;
         if speaking {
             self.speech_ms += CHUNK_MS;
             self.silence_ms = 0;
@@ -394,6 +515,11 @@ impl TurnDetector {
         enough
     }
 
+    /// Whether the last chunk pushed was speech.
+    pub(crate) fn is_speaking(&self) -> bool {
+        self.last_speaking
+    }
+
     /// Whether there was speech since the last commit (the final commit on stop).
     pub(crate) fn has_speech(&self) -> bool {
         self.speech_ms >= MIN_SPEECH_MS
@@ -403,6 +529,136 @@ impl TurnDetector {
         self.speech_ms = 0;
         self.silence_ms = 0;
     }
+}
+
+/// Vertex AI: audio stops being sent after this much non-speech (the server VAD still gets enough
+/// silence to end the turn).
+const SILENCE_SKIP_IDLE_MS: u32 = 2_000;
+/// Vertex AI: when speech starts again, this much of the audio before it is sent too.
+const SILENCE_SKIP_PRE_ROLL_MS: u32 = 300;
+
+/// Does not send the audio while the user is silent (Vertex AI). Generative recognizers make up
+/// sentences from silence, breath and noise, so their source is not sent (and not billed).
+pub(crate) struct SilenceSkipper {
+    active: bool,
+    silent_ms: u32,
+    pre_roll: VecDeque<Vec<u8>>,
+}
+
+impl SilenceSkipper {
+    pub(crate) fn new() -> Self {
+        Self {
+            active: false,
+            silent_ms: 0,
+            pre_roll: VecDeque::new(),
+        }
+    }
+
+    /// The chunks to send now for one chunk of audio.
+    pub(crate) fn push(&mut self, pcm: Vec<u8>, speaking: bool) -> Vec<Vec<u8>> {
+        if speaking {
+            self.silent_ms = 0;
+            if self.active {
+                return vec![pcm];
+            }
+            self.active = true;
+            let mut out: Vec<Vec<u8>> = self.pre_roll.drain(..).collect();
+            out.push(pcm);
+            return out;
+        }
+        if self.active {
+            self.silent_ms += CHUNK_MS;
+            if self.silent_ms >= SILENCE_SKIP_IDLE_MS {
+                self.active = false;
+                self.silent_ms = 0;
+            }
+            return vec![pcm];
+        }
+        let limit = SILENCE_SKIP_PRE_ROLL_MS.div_ceil(CHUNK_MS) as usize;
+        if limit > 0 {
+            self.pre_roll.push_back(pcm);
+            while self.pre_roll.len() > limit {
+                self.pre_roll.pop_front();
+            }
+        }
+        Vec::new()
+    }
+}
+
+/// Sentences generative recognizers tend to make up from silence or noise (video outros, for
+/// example). They are removed only when they appear as a sentence of their own.
+const HALLUCINATION_PHRASES: [&str; 10] = [
+    "ご視聴ありがとうございました",
+    "最後までご視聴いただきありがとうございました",
+    "最後までご視聴ありがとうございました",
+    "ご清聴ありがとうございました",
+    "チャンネル登録よろしくお願いします",
+    "チャンネル登録お願いします",
+    "チャンネル登録と高評価よろしくお願いします",
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+];
+
+fn is_sentence_end(c: char) -> bool {
+    matches!(c, '。' | '．' | '!' | '！' | '?' | '？')
+}
+
+fn normalize_sentence(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '。' | '．' | '.' | '!' | '！' | '?' | '？' | '、' | ',' | '，' | '…'
+                )
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Removes the known made-up sentences ([`HALLUCINATION_PHRASES`]) that stand alone.
+pub(crate) fn strip_hallucinations(text: &str) -> String {
+    let mut sentences: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\n' {
+            if !current.is_empty() {
+                sentences.push(std::mem::take(&mut current));
+            }
+            let mut newlines = String::from('\n');
+            while chars.peek() == Some(&'\n') {
+                newlines.push(chars.next().unwrap_or('\n'));
+            }
+            sentences.push(newlines);
+            continue;
+        }
+        current.push(c);
+        if is_sentence_end(c) && !chars.peek().copied().is_some_and(is_sentence_end) {
+            sentences.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        sentences.push(current);
+    }
+    let phrases: Vec<String> = HALLUCINATION_PHRASES
+        .iter()
+        .map(|phrase| normalize_sentence(phrase))
+        .collect();
+    let before = sentences.len();
+    sentences.retain(|sentence| {
+        let normalized = normalize_sentence(sentence);
+        normalized.is_empty() || !phrases.contains(&normalized)
+    });
+    if sentences.len() == before {
+        return text.to_owned();
+    }
+    let mut joined = sentences.concat();
+    while joined.contains("\n\n\n") {
+        joined = joined.replace("\n\n\n", "\n\n");
+    }
+    joined.trim().to_owned()
 }
 
 fn is_ascii_word(c: Option<char>) -> bool {
@@ -525,9 +781,16 @@ pub fn insert_transcript(
 /// failures carry the server's message (a rejected key or exhausted credits answer 502).
 pub(crate) fn token_error_message(error: &AiDebugError) -> String {
     match error {
-        AiDebugError::Http { status: 412, .. } => {
-            "音声入力を使うには Samurai の設定 → 音声入力 で OpenAI の API キーを登録してください"
-                .into()
+        AiDebugError::Http {
+            status: 412,
+            message,
+        } => {
+            let hint = "音声入力を使うには Samurai の設定 → 音声入力 で、選んだプロバイダーの認証情報（OpenAI の API キー、または Google Cloud のサービスアカウント）を登録してください";
+            if message.is_empty() {
+                hint.into()
+            } else {
+                format!("{hint}: {message}")
+            }
         }
         other => format!("音声入力を開始できませんでした: {other}"),
     }
@@ -877,5 +1140,115 @@ mod tests {
         assert!(
             token_error_message(&AiDebugError::Transport("offline".into())).contains("offline")
         );
+    }
+
+    #[test]
+    fn parses_vertex_tokens() {
+        let vertex = json!({
+            "provider": "vertex",
+            "url": "wss://samurai.example/ws/speech-live?ticket=secret_ticket",
+            "protocols": [],
+            "modelId": "gemini-3.5-transcribe-live",
+            "client": { "provider": "vertex", "transcriptionMode": "VERBATIM" },
+        });
+        let token = AiDebugSpeechToken::from_json(vertex.as_object().unwrap()).unwrap();
+        assert_eq!(
+            token.provider,
+            AiDebugSpeechProvider::Vertex(AiDebugTranscriptionMode::Verbatim)
+        );
+        // 16 kHz without `sampleRate`: 3200 bytes per 100 ms chunk.
+        assert_eq!(token.sample_rate, 16_000);
+        assert_eq!(chunk_bytes(token.sample_rate), 3200);
+        assert!(token.protocols.is_empty());
+        assert!(!format!("{token:?}").contains("secret_ticket"));
+
+        let smart = json!({ "provider": "vertex", "url": "wss://x", "sampleRate": 16000 });
+        let token = AiDebugSpeechToken::from_json(smart.as_object().unwrap()).unwrap();
+        assert_eq!(
+            token.provider,
+            AiDebugSpeechProvider::Vertex(AiDebugTranscriptionMode::Smart)
+        );
+        let openai = AiDebugSpeechToken::from_json(token_json().as_object().unwrap()).unwrap();
+        assert_eq!(openai.provider, AiDebugSpeechProvider::OpenAi);
+    }
+
+    #[test]
+    fn builds_and_parses_vertex_messages() {
+        let audio: Value = serde_json::from_str(&vertex_audio_message(&[1, 2, 3], 16_000)).unwrap();
+        assert_eq!(
+            audio,
+            json!({ "realtimeInput": { "audio": { "mimeType": "audio/pcm;rate=16000", "data": "AQID" } } })
+        );
+        let end: Value = serde_json::from_str(&vertex_audio_end_message()).unwrap();
+        assert_eq!(end, json!({ "realtimeInput": { "audioStreamEnd": true } }));
+
+        assert_eq!(
+            parse_vertex_message(r#"{"setupComplete":{}}"#),
+            VertexMessage::Other
+        );
+        assert_eq!(
+            parse_vertex_message(
+                r#"{"serverContent":{"interimInputTranscription":{"text":"こん"}}}"#
+            ),
+            VertexMessage::Interim("こん".into())
+        );
+        assert_eq!(
+            parse_vertex_message(
+                r#"{"serverContent":{"inputTranscription":{"text":"こんにちは"}}}"#
+            ),
+            VertexMessage::Final("こんにちは".into())
+        );
+        assert_eq!(
+            parse_vertex_message(r#"{"error":{"code":"upstream_closed","message":"closed"}}"#),
+            VertexMessage::Error {
+                code: "upstream_closed".into(),
+                text: "closed".into()
+            }
+        );
+        assert_eq!(
+            parse_vertex_message(r#"{"error":{"code":400}}"#),
+            VertexMessage::Error {
+                code: "400".into(),
+                text: "音声認識でエラーが起きました".into()
+            }
+        );
+        assert_eq!(parse_vertex_message("not json"), VertexMessage::Other);
+    }
+
+    #[test]
+    fn skips_silence_with_a_pre_roll() {
+        let mut skipper = SilenceSkipper::new();
+        // Silence is held back; only the last 300 ms (3 chunks) are kept.
+        for i in 0..5u8 {
+            assert!(skipper.push(vec![i], false).is_empty());
+        }
+        assert_eq!(
+            skipper.push(vec![9], true),
+            vec![vec![2], vec![3], vec![4], vec![9]]
+        );
+        // Silence after speech is sent for 2 seconds, then skipped again.
+        for _ in 0..20 {
+            assert_eq!(skipper.push(vec![0], false).len(), 1);
+        }
+        assert!(skipper.push(vec![0], false).is_empty());
+        assert_eq!(skipper.push(vec![1], true).len(), 2);
+    }
+
+    #[test]
+    fn strips_hallucinated_sentences() {
+        assert_eq!(strip_hallucinations("ご視聴ありがとうございました。"), "");
+        assert_eq!(
+            strip_hallucinations("ボタンを押す。ご視聴ありがとうございました！"),
+            "ボタンを押す。"
+        );
+        assert_eq!(strip_hallucinations("Thanks for watching!"), "");
+        // Inside a sentence it stays.
+        let text = "ご視聴ありがとうございましたと表示される";
+        assert_eq!(strip_hallucinations(text), text);
+        assert_eq!(
+            strip_hallucinations("a\n\nご視聴ありがとうございました\n\nb"),
+            "a\n\nb"
+        );
+        assert_eq!(strip_hallucinations("そのまま"), "そのまま");
     }
 }

@@ -29,7 +29,8 @@ pub use types::{
     AiDebugPermissionMode, AiDebugPurchase, AiDebugPurchaseProduct,
 };
 pub use voice::protocol::{
-    AiDebugSpeechClientConfig, AiDebugSpeechToken, VOICE_INPUT_LABEL, insert_transcript,
+    AiDebugSpeechClientConfig, AiDebugSpeechProvider, AiDebugSpeechToken, AiDebugTranscriptionMode,
+    VOICE_INPUT_LABEL, insert_transcript,
 };
 
 /// Paths used by [`ai_debugger_config!`]; not part of the public API.
