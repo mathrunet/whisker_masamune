@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.10
+
+- **FIX** `masamune-whisker-ai-debugger`: voice input works when SamuraiAI's provider is Google Cloud Vertex AI (`gemini-3.5-transcribe-live`). The app now reads `provider` of the speech token and, for `vertex`, streams 16 kHz `realtimeInput` audio to SamuraiAI's `/ws/speech-live` relay, ends with `audioStreamEnd`, follows the `SMART` / `VERBATIM` transcription modes, skips silence and drops standalone made-up sentences. Before, it always spoke the OpenAI Realtime protocol, so the relay closed the socket with "音声認識サーバーとの接続が切れました". Adds `AiDebugSpeechToken::provider` (`AiDebugSpeechProvider`, `AiDebugTranscriptionMode`).
+- **FIX** Android notifications fall back to a system small icon when the app has no icon.
+
 ## 0.14.9
 
 - **NEW** `masamune-whisker-manga-reader`: `MangaReader` component that draws dialogue into the blank balloons of manga pages (vertical Japanese with vertical punctuation forms or horizontal text), shrinks text in `step` increments down to `min_scale` and reports `BalloonOverflow`, turns pages by edge taps and swipes following the binding (`ReadingDirection::Rtl` / `Ltr`) with a short slide, prefetches the next pages, exposes the page and balloons to screen readers in reading order and takes identifiers for UI automation. The layout rules (`fit_font_size`, `vertical_form`, `vertical_columns`, `contain_rect`, `zone_action`, `swipe_action`) are public and unit-tested.
