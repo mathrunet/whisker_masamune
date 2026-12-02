@@ -16,7 +16,7 @@ let package = Package(
         .library(name: "MasamuneWhiskerGoogleMaps", targets: ["MasamuneWhiskerGoogleMaps"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mathrunet/whisker.git", revision: "09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"),
+        .package(url: "https://github.com/mathrunet/whisker.git", revision: "5f727e97054197acc532bdad738147218ef2e2ef"),
         .package(url: "https://github.com/googlemaps/ios-maps-sdk.git", "10.15.0"..<"11.0.0"),
     ],
     targets: [

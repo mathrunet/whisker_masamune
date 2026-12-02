@@ -25,6 +25,8 @@ bench = false
 
 [features]
 whisker-config = ["whisker-cng/generate"]
+# Locks the dev-runtime crates `whisker run` enables, so each run skips a registry index update.
+hot-reload = ["whisker/hot-reload"]
 
 [dependencies]
 whisker = { version = "0.19", features = ["tokio"] }
