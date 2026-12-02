@@ -82,3 +82,28 @@ async fn disabled_controller_does_not_start_tasks_or_access_io() {
         assert_eq!(controller.pending_logs(), 0);
     }
 }
+
+#[test]
+fn hosted_mode_is_enabled_in_any_build_profile() {
+    let config = AiDebuggerConfig::hosted(
+        "https://samurai.test",
+        "Users-me-site",
+        "web-run-1",
+        "wdt_0123abcd",
+    );
+    // Enabled in both debug and release test builds: hosted mode is an explicit runtime opt-in.
+    assert!(config.is_hosted());
+    assert!(config.enabled());
+    let controller = AiDebugController::new(config).unwrap();
+    assert!(controller.enabled());
+    assert_eq!(controller.run_id(), "web-run-1");
+
+    // Non-hosted configurations keep the profile and flavor boundary.
+    assert!(!AiDebuggerConfig::new(Flavor::Prod).is_hosted());
+    assert!(!AiDebuggerConfig::new(Flavor::Prod).enabled());
+    assert!(!ai_debugger_config!(Flavor::Prod).is_hosted());
+    assert_eq!(
+        AiDebuggerConfig::new(Flavor::Dev).enabled(),
+        cfg!(debug_assertions)
+    );
+}

@@ -289,6 +289,62 @@ async fn expired_run_is_rotated() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn hosted_run_keeps_its_id_and_sends_the_token() {
+    run(async {
+        let transport = MockTransport::default();
+        let controller = AiDebugController::new(
+            AiDebuggerConfig::hosted(
+                "https://samurai.test/base/",
+                "Users-me-site",
+                "web-run-1",
+                "wdt_0123abcd",
+            )
+            .transport(transport.clone())
+            .settings_store(MemorySettingsStore::default()),
+        )
+        .unwrap();
+        assert!(controller.config().is_hosted());
+        assert_eq!(controller.run_id(), "web-run-1");
+        controller.register().await.unwrap();
+        for status in [404, 410] {
+            transport.answer(
+                "/heartbeat",
+                Err(AiDebugError::Http {
+                    status,
+                    message: "gone".into(),
+                }),
+            );
+            controller.heartbeat().await.unwrap();
+            assert_eq!(controller.run_id(), "web-run-1");
+        }
+        assert_eq!(
+            transport.paths(),
+            [
+                "/api/app-debug/runs",
+                "/api/app-debug/runs/web-run-1/heartbeat",
+                "/api/app-debug/runs",
+                "/api/app-debug/runs/web-run-1/heartbeat",
+                "/api/app-debug/runs/web-run-1/heartbeat",
+                "/api/app-debug/runs",
+                "/api/app-debug/runs/web-run-1/heartbeat",
+            ]
+        );
+        for body in transport.bodies("/runs") {
+            assert_eq!(body["runId"], "web-run-1");
+            assert_eq!(body["projectId"], "Users-me-site");
+        }
+        for call in transport.calls.borrow().iter() {
+            assert!(
+                call.headers
+                    .iter()
+                    .any(|(k, v)| k == "x-api-key" && v == "wdt_0123abcd")
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn heartbeat_repeats_until_paused_and_end_runs_once() {
     run(async {
         let transport = MockTransport::default();

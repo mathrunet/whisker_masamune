@@ -37,7 +37,6 @@ const CONTROL_ICON_SIZE: &str = "22";
 const HEADER_BUTTON_SIZE: f32 = 48.0;
 const HEADER_ICON_SIZE: &str = "24";
 const PANEL_HEIGHT: f32 = 376.0;
-const KIWAME_EDIT: &str = "/dev:kiwame:edit";
 
 const PANEL_COLOR: Color = Color::rgba(34, 34, 34, 0.9);
 const DIALOG_COLOR: Color = Color::rgba(34, 34, 34, 0.97);
@@ -212,7 +211,8 @@ impl Ctx {
 /// Wraps the app with the AI debugger.
 ///
 /// Renders only `children` outside [`masamune_whisker_logger::Flavor::Dev`] and
-/// [`masamune_whisker_logger::Flavor::Test`]. When enabled it adds the
+/// [`masamune_whisker_logger::Flavor::Test`] debug builds, unless the configuration is hosted
+/// ([`crate::AiDebuggerConfig::hosted`]). When enabled it adds the
 /// floating button (tap: open, long press: screenshot and open, drag: move), the panel and the
 /// `ai_debugger_auth_*` observation nodes, attaches the controller (breadcrumbs, incidents,
 /// heartbeat) and captures `children` for screenshots (Android and iOS).
@@ -1275,17 +1275,17 @@ fn toggle_voice(ctx: &Ctx, input: &Rc<VoiceInput>) {
     }
 }
 
-/// Adds the `/dev:kiwame:edit` command to requirement edits unless the text already starts with it.
-fn instruction_text(text: &str, request_type: RequestType) -> String {
+/// Adds the configured edit command to requirement edits unless the text already starts with it.
+fn instruction_text(text: &str, request_type: RequestType, edit_command: &str) -> String {
     if request_type == RequestType::BugFix {
         return text.to_owned();
     }
     static COMMAND: OnceLock<Regex> = OnceLock::new();
     let command = COMMAND.get_or_init(|| Regex::new(r"^/\S+").expect("command pattern"));
-    if command.find(text).map(|m| m.as_str()) == Some(KIWAME_EDIT) {
+    if edit_command.is_empty() || command.find(text).map(|m| m.as_str()) == Some(edit_command) {
         return text.to_owned();
     }
-    format!("{KIWAME_EDIT}\n\n{text}")
+    format!("{edit_command}\n\n{text}")
 }
 
 fn send(ctx: &Ctx) {
@@ -1294,7 +1294,11 @@ fn send(ctx: &Ctx) {
     if text.is_empty() || ui.sending.get_untracked() {
         return;
     }
-    let instruction = instruction_text(&text, ui.request_type.get_untracked());
+    let instruction = instruction_text(
+        &text,
+        ui.request_type.get_untracked(),
+        &ctx.controller().config().edit_command,
+    );
     let shots = ui.shots.get_untracked();
     let controller = ctx.controller().clone();
     ui.sending.set(true);
@@ -2384,18 +2388,58 @@ mod tests {
 
     #[test]
     fn requirement_edits_get_the_kiwame_command() {
-        assert_eq!(instruction_text("fix", RequestType::BugFix), "fix");
+        const KIWAME: &str = "/dev:kiwame:edit";
+        assert_eq!(instruction_text("fix", RequestType::BugFix, KIWAME), "fix");
         assert_eq!(
-            instruction_text("change copy", RequestType::RequirementsEdit),
+            instruction_text("change copy", RequestType::RequirementsEdit, KIWAME),
             "/dev:kiwame:edit\n\nchange copy"
         );
         assert_eq!(
-            instruction_text("/dev:kiwame:edit already", RequestType::RequirementsEdit),
+            instruction_text(
+                "/dev:kiwame:edit already",
+                RequestType::RequirementsEdit,
+                KIWAME
+            ),
             "/dev:kiwame:edit already"
         );
         assert_eq!(
-            instruction_text("/other cmd", RequestType::RequirementsEdit),
+            instruction_text("/other cmd", RequestType::RequirementsEdit, KIWAME),
             "/dev:kiwame:edit\n\n/other cmd"
+        );
+    }
+
+    #[test]
+    fn requirement_edits_use_the_configured_command() {
+        use crate::config::AiDebuggerConfig;
+        use masamune_whisker_logger::Flavor;
+
+        const HABAKI: &str = "/dev:habaki:edit";
+        assert_eq!(
+            AiDebuggerConfig::new(Flavor::Dev).edit_command,
+            "/dev:kiwame:edit"
+        );
+        assert_eq!(
+            AiDebuggerConfig::new(Flavor::Dev)
+                .edit_command(HABAKI)
+                .edit_command,
+            HABAKI
+        );
+        assert_eq!(instruction_text("fix", RequestType::BugFix, HABAKI), "fix");
+        assert_eq!(
+            instruction_text("change copy", RequestType::RequirementsEdit, HABAKI),
+            "/dev:habaki:edit\n\nchange copy"
+        );
+        assert_eq!(
+            instruction_text(
+                "/dev:habaki:edit done",
+                RequestType::RequirementsEdit,
+                HABAKI
+            ),
+            "/dev:habaki:edit done"
+        );
+        assert_eq!(
+            instruction_text("/dev:kiwame:edit x", RequestType::RequirementsEdit, HABAKI),
+            "/dev:habaki:edit\n\n/dev:kiwame:edit x"
         );
     }
 

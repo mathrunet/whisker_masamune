@@ -8,7 +8,8 @@ package, so the existing SamuraiAI backend and Maestro flows work unchanged.
 
 Only debug builds with `Flavor::Dev` or `Flavor::Test` enable it (test builds keep it so automated
 E2E runs can report to SamuraiAI). In release builds or prod the overlay renders only its children, the logger adapter
-and panic hook drop everything, and nothing is sent.
+and panic hook drop everything, and nothing is sent. The only exception is [hosted mode](#hosted-mode),
+an explicit runtime opt-in for host apps such as SamuraiAI.
 
 ## Setup
 
@@ -82,7 +83,8 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
 
 - **Panel**: tap the button to open it, long-press to take a screenshot and open it, drag to move
   it (the panel moves by its title row). Type an instruction, attach up to six screenshots, and
-  pick the request type (`不具合修正` / `要件修正`, which prefixes `/dev:kiwame:edit`), the mode
+  pick the request type (`不具合修正` / `要件修正`, which prefixes the edit command,
+  `/dev:kiwame:edit` by default; see `edit_command`), the mode
   (`Plan` / `bypassPermissions`, defaulting to `bypassPermissions`) and the model (`Astra` / `Sol` / `Terra` / `Luna`) with the
   bottom-row icon buttons (each selector shows its value as a tinted Lucide icon; the accessibility
   labels keep the text names, e.g. `Mode Plan`, `Model Sol`). The settings
@@ -98,11 +100,44 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
 - **Breadcrumbs**: `send_event`, log records (Info and above) and finished traces are batched to
   `/events` before requests and incidents.
 - **Run lifecycle**: the run registers once, sends a heartbeat every 30 seconds, and is recreated
-  when the server answers 404/410.
+  when the server answers 404/410 (with a new run id, or the same id in hosted mode).
+
+`要件修正` requests start with the edit command unless the text already starts with it. Set it for
+apps developed with another framework:
+
+```rust,ignore
+let config = ai_debugger_config!(flavor).edit_command("/dev:habaki:edit");
+```
 
 Identical incidents (digits ignored) are sent once per launch, and incidents less than one second
 apart are dropped. Instructions, messages, stack traces and context values are redacted (bearer
 tokens, `token=` / `password=`-style assignments and email addresses) and truncated before sending.
+
+## Hosted mode
+
+A host app that overlays the panel on content it does not build itself (for example the SamuraiAI
+app opening a deployed website in a WebView) has no compile-time key and may be a release build.
+It enables the debugger at runtime with credentials the SamuraiAI server issues for a single run:
+
+```rust,ignore
+// `run_id` and `token` (`wdt_…`) come from the SamuraiAI server for this run only.
+let config = AiDebuggerConfig::hosted(endpoint, project_id, run_id, token)
+    .edit_command("/dev:habaki:edit");
+let debugger = AiDebugController::new(config)?;
+assert!(debugger.config().is_hosted());
+```
+
+- `hosted` uses the defaults of `AiDebuggerConfig::new(Flavor::Dev)` and is enabled in any build
+  profile and flavor. `enabled()` of non-hosted configurations is unchanged.
+- The controller registers the server-issued run id instead of generating one, and keeps it when
+  the run is registered again after 404/410, because the token is bound to that run.
+- The token is sent as `x-api-key`. It is a short-lived, run-scoped token; never pass a general
+  API key to `hosted`.
+- Hosted mode does not read the `MASAMUNE_AI_DEBUGGER_*` compile-time values; `ai_debugger_config!`
+  is unchanged.
+- Install the logger adapter and `install_panic_hook` (or `AiDebuggerMasamuneAdapter`) only for the
+  app being debugged. A host app should not route its own logs, handled errors and panics to the
+  hosted run, so it normally registers neither.
 
 ## Voice input (development builds only)
 
@@ -280,3 +315,9 @@ production. Release builds disable the controller, overlay, settings I/O and rep
 even when passed `Flavor::Dev` or `Flavor::Test`. The configuration macro does not read compile-time API
 keys or test accounts in release builds. Do not distribute development builds or pass
 credentials through separate literals in application code.
+
+Hosted mode (`AiDebuggerConfig::hosted`) is the only way to enable the debugger outside that
+boundary. It is an explicit runtime opt-in for host apps (such as SamuraiAI) that receive a
+short-lived, run-scoped token from the server for a single run. It does not read compile-time keys,
+and the token only authorizes that run. Never pass general API keys to it, and never create a
+hosted configuration from values compiled into the app.

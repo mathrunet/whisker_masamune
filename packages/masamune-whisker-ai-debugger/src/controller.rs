@@ -126,7 +126,8 @@ struct Inner {
 /// Talks to SamuraiAI: registers the run, keeps it alive, sends instructions and screenshots,
 /// reports incidents and uploads breadcrumbs. Clones share one run.
 ///
-/// Reporting and settings I/O run only in debug builds with an explicit dev or test flavor.
+/// Reporting and settings I/O run only in debug builds with an explicit dev or test flavor, or in
+/// hosted mode ([`AiDebuggerConfig::hosted`]).
 #[derive(Clone)]
 pub struct AiDebugController(Rc<Inner>);
 
@@ -149,10 +150,11 @@ impl AiDebugController {
         }
         let (sender, receiver) = unbounded();
         let settings = config.settings.clone();
+        let run_id = config.hosted_run_id.clone().unwrap_or_else(create_run_id);
         Ok(Self(Rc::new(Inner {
             config,
             state: RefCell::new(State {
-                run_id: create_run_id(),
+                run_id,
                 started_at: Utc::now(),
                 settings,
                 settings_loaded: false,
@@ -178,7 +180,7 @@ impl AiDebugController {
         })))
     }
 
-    /// Whether the debugger runs (debug builds with an explicit dev or test flavor).
+    /// Whether the debugger runs (hosted mode, or debug builds with an explicit dev or test flavor).
     pub fn enabled(&self) -> bool {
         self.0.config.enabled()
     }
@@ -192,7 +194,7 @@ impl AiDebugController {
     }
 
     /// Whether the overlay shows the voice input button: the crate was built with the `voice`
-    /// feature, the debugger is enabled (debug build, dev or test flavor) and
+    /// feature, the debugger is enabled (hosted, or debug build with dev or test flavor) and
     /// [`AiDebuggerConfig::voice_input`] was not turned off.
     pub fn voice_input_available(&self) -> bool {
         cfg!(feature = "voice") && self.enabled() && self.0.config.voice_input
@@ -500,9 +502,15 @@ impl AiDebugController {
         self.post(&path, json!({})).await.map(|_| ())
     }
 
+    /// Registers the run again. A hosted run keeps its id because the token is bound to it.
     fn rotate_run(&self) {
         let mut state = self.0.state.borrow_mut();
-        state.run_id = create_run_id();
+        state.run_id = self
+            .0
+            .config
+            .hosted_run_id
+            .clone()
+            .unwrap_or_else(create_run_id);
         state.started_at = Utc::now();
         state.registration = None;
         state.end = None;
@@ -636,7 +644,7 @@ impl AiDebugController {
     pub async fn speech_token(&self) -> Result<AiDebugSpeechToken, AiDebugError> {
         if !self.enabled() {
             return Err(AiDebugError::Config(
-                "AI Debugger is only available in debug builds with the dev or test flavor".into(),
+                "AI Debugger is only available in hosted mode or debug builds with the dev or test flavor".into(),
             ));
         }
         match self.post_speech_token().await {

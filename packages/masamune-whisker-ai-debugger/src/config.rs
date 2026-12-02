@@ -62,7 +62,7 @@ macro_rules! ai_debugger_config {
 }
 
 /// Everything the AI debugger needs. Only debug builds with [`Flavor::Dev`] or [`Flavor::Test`]
-/// enable it.
+/// enable it, unless it is created with [`AiDebuggerConfig::hosted`].
 /// Otherwise every operation does nothing and the overlay only renders its children.
 #[derive(Clone)]
 pub struct AiDebuggerConfig {
@@ -85,7 +85,12 @@ pub struct AiDebuggerConfig {
     pub(crate) purchase: Option<AiDebugPurchase>,
     pub(crate) camera: Option<AiDebugCamera>,
     pub(crate) voice_input: bool,
+    pub(crate) edit_command: String,
+    pub(crate) hosted_run_id: Option<String>,
 }
+
+/// Default command prefixed to requirement edits.
+const DEFAULT_EDIT_COMMAND: &str = "/dev:kiwame:edit";
 
 impl AiDebuggerConfig {
     /// Starts without project, endpoint or API key; set them or use [`ai_debugger_config!`].
@@ -110,7 +115,29 @@ impl AiDebuggerConfig {
             purchase: None,
             camera: None,
             voice_input: true,
+            edit_command: DEFAULT_EDIT_COMMAND.to_owned(),
+            hosted_run_id: None,
         }
+    }
+
+    /// Hosted mode: an explicit runtime opt-in for host apps (such as SamuraiAI) that receive a
+    /// short-lived, run-scoped token from the server for a single run.
+    ///
+    /// Uses the defaults of `new(Flavor::Dev)`, registers the server-issued `run_id` instead of
+    /// generating one, and sends `token` as `x-api-key`. Hosted configurations are enabled in any
+    /// build profile. Pass only the run-scoped token issued for `run_id`, never a general API key.
+    pub fn hosted(
+        endpoint: impl Into<String>,
+        project_id: impl Into<String>,
+        run_id: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Self {
+        let mut config = Self::new(Flavor::Dev)
+            .endpoint(endpoint)
+            .project_id(project_id)
+            .api_key(token);
+        config.hosted_run_id = Some(run_id.into());
+        config
     }
 
     /// The values of [`ai_debugger_config!`]; `accounts` uses the `id:pass,…` format.
@@ -128,9 +155,16 @@ impl AiDebuggerConfig {
             .accounts(AiDebugAccount::parse(accounts.unwrap_or_default()))
     }
 
-    /// Whether the debugger runs (debug builds with an explicit dev or test flavor only).
+    /// Whether the debugger runs: always in hosted mode, otherwise debug builds with an explicit
+    /// dev or test flavor only.
     pub fn enabled(&self) -> bool {
-        cfg!(debug_assertions) && matches!(self.flavor, Flavor::Dev | Flavor::Test)
+        self.is_hosted()
+            || (cfg!(debug_assertions) && matches!(self.flavor, Flavor::Dev | Flavor::Test))
+    }
+
+    /// Whether the configuration was created with [`AiDebuggerConfig::hosted`].
+    pub fn is_hosted(&self) -> bool {
+        self.hosted_run_id.is_some()
     }
 
     /// SamuraiAI project id (the app path with `/` replaced by `-`).
@@ -249,6 +283,13 @@ impl AiDebuggerConfig {
     /// builds only; see the crate README.
     pub fn voice_input(mut self, enabled: bool) -> Self {
         self.voice_input = enabled;
+        self
+    }
+
+    /// Command prefixed to `要件修正` (requirement edit) requests unless the text already starts
+    /// with it (default `/dev:kiwame:edit`).
+    pub fn edit_command(mut self, command: impl Into<String>) -> Self {
+        self.edit_command = command.into();
         self
     }
 }
