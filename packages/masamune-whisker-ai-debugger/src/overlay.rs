@@ -59,6 +59,7 @@ enum PanelView {
 enum RequestType {
     BugFix,
     RequirementsEdit,
+    WorkflowImprove,
 }
 
 impl RequestType {
@@ -66,6 +67,7 @@ impl RequestType {
         match self {
             Self::BugFix => "不具合修正",
             Self::RequirementsEdit => "要件修正",
+            Self::WorkflowImprove => "基準改善",
         }
     }
 
@@ -73,6 +75,7 @@ impl RequestType {
         match self {
             Self::BugFix => lucide::Bug,
             Self::RequirementsEdit => lucide::NotebookPen,
+            Self::WorkflowImprove => lucide::Ruler,
         }
     }
 
@@ -80,6 +83,16 @@ impl RequestType {
         match self {
             Self::BugFix => RED,
             Self::RequirementsEdit => TEAL,
+            Self::WorkflowImprove => PURPLE,
+        }
+    }
+
+    /// The next type of the selector cycle.
+    fn next(self) -> Self {
+        match self {
+            Self::BugFix => Self::RequirementsEdit,
+            Self::RequirementsEdit => Self::WorkflowImprove,
+            Self::WorkflowImprove => Self::BugFix,
         }
     }
 }
@@ -1087,12 +1100,7 @@ fn prompt_panel(ctx: Ctx) -> Element {
                 View(
                     accessibility: computed(move || button_a11y(&request_label.get())),
                     style: request_style,
-                    on_tap: move |_| ui.request_type.update(|t| {
-                        *t = match t {
-                            RequestType::BugFix => RequestType::RequirementsEdit,
-                            RequestType::RequirementsEdit => RequestType::BugFix,
-                        }
-                    }),
+                    on_tap: move |_| ui.request_type.update(|t| *t = t.next()),
                 ) {
                     Icon(svg: request_icon, color: request_color, size: CONTROL_ICON_SIZE)
                 }
@@ -1275,17 +1283,25 @@ fn toggle_voice(ctx: &Ctx, input: &Rc<VoiceInput>) {
     }
 }
 
-/// Adds the configured edit command to requirement edits unless the text already starts with it.
-fn instruction_text(text: &str, request_type: RequestType, edit_command: &str) -> String {
-    if request_type == RequestType::BugFix {
-        return text.to_owned();
-    }
+/// Adds the command of the request type (the edit command to requirement edits, the improve
+/// command to workflow improvements) unless the text already starts with it.
+fn instruction_text(
+    text: &str,
+    request_type: RequestType,
+    edit_command: &str,
+    improve_command: &str,
+) -> String {
+    let command_text = match request_type {
+        RequestType::BugFix => return text.to_owned(),
+        RequestType::RequirementsEdit => edit_command,
+        RequestType::WorkflowImprove => improve_command,
+    };
     static COMMAND: OnceLock<Regex> = OnceLock::new();
     let command = COMMAND.get_or_init(|| Regex::new(r"^/\S+").expect("command pattern"));
-    if edit_command.is_empty() || command.find(text).map(|m| m.as_str()) == Some(edit_command) {
+    if command_text.is_empty() || command.find(text).map(|m| m.as_str()) == Some(command_text) {
         return text.to_owned();
     }
-    format!("{edit_command}\n\n{text}")
+    format!("{command_text}\n\n{text}")
 }
 
 fn send(ctx: &Ctx) {
@@ -1294,13 +1310,14 @@ fn send(ctx: &Ctx) {
     if text.is_empty() || ui.sending.get_untracked() {
         return;
     }
+    let controller = ctx.controller().clone();
     let instruction = instruction_text(
         &text,
         ui.request_type.get_untracked(),
-        &ctx.controller().config().edit_command,
+        &controller.config().edit_command,
+        &controller.config().improve_command_text(),
     );
     let shots = ui.shots.get_untracked();
-    let controller = ctx.controller().clone();
     ui.sending.set(true);
     ui.status.set(None);
     spawn_local(async move {
@@ -2389,21 +2406,25 @@ mod tests {
     #[test]
     fn requirement_edits_get_the_kiwame_command() {
         const KIWAME: &str = "/dev:kiwame:edit";
-        assert_eq!(instruction_text("fix", RequestType::BugFix, KIWAME), "fix");
         assert_eq!(
-            instruction_text("change copy", RequestType::RequirementsEdit, KIWAME),
+            instruction_text("fix", RequestType::BugFix, KIWAME, ""),
+            "fix"
+        );
+        assert_eq!(
+            instruction_text("change copy", RequestType::RequirementsEdit, KIWAME, ""),
             "/dev:kiwame:edit\n\nchange copy"
         );
         assert_eq!(
             instruction_text(
                 "/dev:kiwame:edit already",
                 RequestType::RequirementsEdit,
-                KIWAME
+                KIWAME,
+                ""
             ),
             "/dev:kiwame:edit already"
         );
         assert_eq!(
-            instruction_text("/other cmd", RequestType::RequirementsEdit, KIWAME),
+            instruction_text("/other cmd", RequestType::RequirementsEdit, KIWAME, ""),
             "/dev:kiwame:edit\n\n/other cmd"
         );
     }
@@ -2424,23 +2445,80 @@ mod tests {
                 .edit_command,
             HABAKI
         );
-        assert_eq!(instruction_text("fix", RequestType::BugFix, HABAKI), "fix");
         assert_eq!(
-            instruction_text("change copy", RequestType::RequirementsEdit, HABAKI),
+            instruction_text("fix", RequestType::BugFix, HABAKI, ""),
+            "fix"
+        );
+        assert_eq!(
+            instruction_text("change copy", RequestType::RequirementsEdit, HABAKI, ""),
             "/dev:habaki:edit\n\nchange copy"
         );
         assert_eq!(
             instruction_text(
                 "/dev:habaki:edit done",
                 RequestType::RequirementsEdit,
-                HABAKI
+                HABAKI,
+                ""
             ),
             "/dev:habaki:edit done"
         );
         assert_eq!(
-            instruction_text("/dev:kiwame:edit x", RequestType::RequirementsEdit, HABAKI),
+            instruction_text(
+                "/dev:kiwame:edit x",
+                RequestType::RequirementsEdit,
+                HABAKI,
+                ""
+            ),
             "/dev:habaki:edit\n\n/dev:kiwame:edit x"
         );
+    }
+
+    #[test]
+    fn workflow_improvements_get_the_improve_command() {
+        use crate::config::AiDebuggerConfig;
+        use masamune_whisker_logger::Flavor;
+
+        let kiwame = AiDebuggerConfig::new(Flavor::Dev);
+        assert_eq!(kiwame.improve_command_text(), "/dev:kiwame:improve");
+        let habaki = AiDebuggerConfig::new(Flavor::Dev).edit_command("/dev:habaki:edit");
+        assert_eq!(habaki.improve_command_text(), "/dev:habaki:improve");
+        let custom = AiDebuggerConfig::new(Flavor::Dev).edit_command("/custom");
+        assert_eq!(custom.improve_command_text(), "");
+        let explicit = AiDebuggerConfig::new(Flavor::Dev)
+            .edit_command("/dev:habaki:edit")
+            .improve_command("/dev:habaki:refine");
+        assert_eq!(explicit.improve_command_text(), "/dev:habaki:refine");
+
+        const EDIT: &str = "/dev:habaki:edit";
+        const IMPROVE: &str = "/dev:habaki:improve";
+        let improve = |text| instruction_text(text, RequestType::WorkflowImprove, EDIT, IMPROVE);
+        assert_eq!(improve("tighten"), "/dev:habaki:improve\n\ntighten");
+        assert_eq!(
+            improve("/dev:habaki:improve done"),
+            "/dev:habaki:improve done"
+        );
+        assert_eq!(
+            improve("/dev:habaki:edit x"),
+            "/dev:habaki:improve\n\n/dev:habaki:edit x"
+        );
+        assert_eq!(
+            instruction_text("tighten", RequestType::WorkflowImprove, EDIT, ""),
+            "tighten"
+        );
+        assert_eq!(
+            instruction_text("x", RequestType::RequirementsEdit, EDIT, IMPROVE),
+            "/dev:habaki:edit\n\nx"
+        );
+    }
+
+    #[test]
+    fn request_types_cycle() {
+        assert_eq!(RequestType::BugFix.next(), RequestType::RequirementsEdit);
+        assert_eq!(
+            RequestType::RequirementsEdit.next(),
+            RequestType::WorkflowImprove
+        );
+        assert_eq!(RequestType::WorkflowImprove.next(), RequestType::BugFix);
     }
 
     #[test]

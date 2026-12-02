@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **NEW** `masamune-whisker-ai-debugger`: third request type `基準改善` (workflow improvement) that prefixes the improve command (`AiDebuggerConfig::improve_command`, derived from an edit command ending in `:edit`, e.g. `/dev:habaki:edit` gives `/dev:habaki:improve`; default `/dev:kiwame:improve`). The request type selector cycles `不具合修正` → `要件修正` → `基準改善`.
+
 ## 0.14.11
 
 - **NEW** `masamune-whisker-ai-debugger`: hosted mode. `AiDebuggerConfig::hosted(endpoint, project_id, run_id, token)` enables the debugger at runtime in any build profile for host apps (such as the SamuraiAI app overlaying the panel on a deployed website) that receive a short-lived, run-scoped token from the SamuraiAI server. The controller registers the server-issued run id and keeps it when the run is registered again after 404/410; the token is sent as `x-api-key`. Compile-time keys and `ai_debugger_config!` are unchanged, and non-hosted configurations keep the debug + dev/test boundary. Adds `AiDebuggerConfig::is_hosted`.

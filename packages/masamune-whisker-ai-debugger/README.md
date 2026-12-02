@@ -84,7 +84,8 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
 - **Panel**: tap the button to open it, long-press to take a screenshot and open it, drag to move
   it (the panel moves by its title row). Type an instruction, attach up to six screenshots, and
   pick the request type (`不具合修正` / `要件修正`, which prefixes the edit command,
-  `/dev:kiwame:edit` by default; see `edit_command`), the mode
+  `/dev:kiwame:edit` by default; see `edit_command` / `基準改善`, which prefixes the improve
+  command, `/dev:kiwame:improve` by default; see `improve_command`), the mode
   (`Plan` / `bypassPermissions`, defaulting to `bypassPermissions`) and the model (`Astra` / `Sol` / `Terra` / `Luna`) with the
   bottom-row icon buttons (each selector shows its value as a tinted Lucide icon; the accessibility
   labels keep the text names, e.g. `Mode Plan`, `Model Sol`). The settings
@@ -108,6 +109,12 @@ apps developed with another framework:
 ```rust,ignore
 let config = ai_debugger_config!(flavor).edit_command("/dev:habaki:edit");
 ```
+
+`基準改善` (workflow improvement) requests start with the improve command in the same way. It
+asks the framework to fix its own review and generation criteria so the reported issue does not
+recur, and to fix the same issue across the current project. Without `improve_command`, an edit
+command ending in `:edit` gives the one ending in `:improve` (`/dev:habaki:edit` gives
+`/dev:habaki:improve`); other edit commands give none, and the text is sent as is.
 
 Identical incidents (digits ignored) are sent once per launch, and incidents less than one second
 apart are dropped. Instructions, messages, stack traces and context values are redacted (bearer

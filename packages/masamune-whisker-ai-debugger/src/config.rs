@@ -86,6 +86,7 @@ pub struct AiDebuggerConfig {
     pub(crate) camera: Option<AiDebugCamera>,
     pub(crate) voice_input: bool,
     pub(crate) edit_command: String,
+    pub(crate) improve_command: Option<String>,
     pub(crate) hosted_run_id: Option<String>,
 }
 
@@ -116,6 +117,7 @@ impl AiDebuggerConfig {
             camera: None,
             voice_input: true,
             edit_command: DEFAULT_EDIT_COMMAND.to_owned(),
+            improve_command: None,
             hosted_run_id: None,
         }
     }
@@ -291,6 +293,27 @@ impl AiDebuggerConfig {
     pub fn edit_command(mut self, command: impl Into<String>) -> Self {
         self.edit_command = command.into();
         self
+    }
+
+    /// Command prefixed to `基準改善` (workflow improvement) requests unless the text already
+    /// starts with it. Without it, the edit command ending in `:edit` gives the command ending in
+    /// `:improve` (default `/dev:kiwame:improve`, `/dev:habaki:improve` for `/dev:habaki:edit`).
+    pub fn improve_command(mut self, command: impl Into<String>) -> Self {
+        self.improve_command = Some(command.into());
+        self
+    }
+
+    /// The command prefixed to `基準改善` requests: the one set with
+    /// [`improve_command`](Self::improve_command), otherwise derived from the edit command (empty
+    /// when the edit command does not end in `:edit`, so the text is sent as is).
+    pub(crate) fn improve_command_text(&self) -> String {
+        if let Some(command) = &self.improve_command {
+            return command.clone();
+        }
+        self.edit_command
+            .strip_suffix(":edit")
+            .map(|prefix| format!("{prefix}:improve"))
+            .unwrap_or_default()
     }
 }
 
