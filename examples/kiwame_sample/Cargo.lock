@@ -273,7 +273,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1212,7 +1212,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1362,7 +1362,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1650,7 +1650,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2054,8 +2054,8 @@ dependencies = [
 
 [[package]]
 name = "whisker"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "serde",
  "serde_json",
@@ -2072,8 +2072,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-animation"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker-css",
  "whisker-runtime",
@@ -2081,8 +2081,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-cng"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -2098,8 +2098,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-config"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "anyhow",
  "serde",
@@ -2109,8 +2109,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-css"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker-macros",
  "whisker-style",
@@ -2118,8 +2118,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-driver"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker-driver-sys",
  "whisker-engine",
@@ -2128,17 +2128,18 @@ dependencies = [
 
 [[package]]
 name = "whisker-driver-sys"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "whisker-engine"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
+ "rustc-hash",
  "whisker-layout",
  "whisker-protocol",
  "whisker-style",
@@ -2146,8 +2147,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-icons"
-version = "0.14.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker",
  "whisker-svg",
@@ -2155,8 +2156,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-image"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "serde",
  "serde_json",
@@ -2165,8 +2166,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-input"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "serde",
  "whisker",
@@ -2174,17 +2175,18 @@ dependencies = [
 
 [[package]]
 name = "whisker-keyboard"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker",
 ]
 
 [[package]]
 name = "whisker-layout"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
+ "rustc-hash",
  "taffy",
  "whisker-protocol",
  "whisker-style",
@@ -2192,16 +2194,16 @@ dependencies = [
 
 [[package]]
 name = "whisker-local-store"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker",
 ]
 
 [[package]]
 name = "whisker-macro-syntax"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "proc-macro2",
  "syn 2.0.119",
@@ -2209,8 +2211,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-macros"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2220,8 +2222,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-plugin"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "anyhow",
  "serde",
@@ -2230,16 +2232,16 @@ dependencies = [
 
 [[package]]
 name = "whisker-protocol"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker-value",
 ]
 
 [[package]]
 name = "whisker-router"
-version = "0.14.7"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.8"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "anyhow",
  "serde",
@@ -2250,13 +2252,14 @@ dependencies = [
 
 [[package]]
 name = "whisker-runtime"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "futures-channel",
  "futures-executor",
  "futures-util",
  "linkme",
+ "rustc-hash",
  "serde",
  "slotmap",
  "whisker-engine",
@@ -2267,21 +2270,21 @@ dependencies = [
 
 [[package]]
 name = "whisker-safe-area"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "whisker",
 ]
 
 [[package]]
 name = "whisker-style"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[package]]
 name = "whisker-svg"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "base64 0.22.1",
  "roxmltree",
@@ -2290,8 +2293,8 @@ dependencies = [
 
 [[package]]
 name = "whisker-value"
-version = "0.19.2"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.19.3"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 dependencies = [
  "serde",
  "serde_json",
@@ -2550,35 +2553,35 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[patch.unused]]
 name = "whisker-firebase"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-firebase-analytics"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-firebase-auth"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-firebase-core"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-firebase-crashlytics"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-firebase-storage"
-version = "0.1.5"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.1.6"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
 
 [[patch.unused]]
 name = "whisker-paths"
-version = "0.14.8"
-source = "git+https://github.com/mathrunet/whisker?branch=main#3aec202955b4b1423437f822c63c5edaec405934"
+version = "0.14.9"
+source = "git+https://github.com/mathrunet/whisker?branch=main#09b7ba95751c06cbc83d595db78ac4f2e03b5e5d"
