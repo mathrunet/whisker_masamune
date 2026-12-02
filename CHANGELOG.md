@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.11
+
+- **NEW** `masamune-whisker-ai-debugger`: hosted mode. `AiDebuggerConfig::hosted(endpoint, project_id, run_id, token)` enables the debugger at runtime in any build profile for host apps (such as the SamuraiAI app overlaying the panel on a deployed website) that receive a short-lived, run-scoped token from the SamuraiAI server. The controller registers the server-issued run id and keeps it when the run is registered again after 404/410; the token is sent as `x-api-key`. Compile-time keys and `ai_debugger_config!` are unchanged, and non-hosted configurations keep the debug + dev/test boundary. Adds `AiDebuggerConfig::is_hosted`.
+- **NEW** `masamune-whisker-ai-debugger`: `AiDebuggerConfig::edit_command` sets the command prefixed to `要件修正` requests (default `/dev:kiwame:edit`, e.g. `/dev:habaki:edit`).
+
 ## 0.14.10
 
 - **FIX** `masamune-whisker-ai-debugger`: voice input works when SamuraiAI's provider is Google Cloud Vertex AI (`gemini-3.5-transcribe-live`). The app now reads `provider` of the speech token and, for `vertex`, streams 16 kHz `realtimeInput` audio to SamuraiAI's `/ws/speech-live` relay, ends with `audioStreamEnd`, follows the `SMART` / `VERBATIM` transcription modes, skips silence and drops standalone made-up sentences. Before, it always spoke the OpenAI Realtime protocol, so the relay closed the socket with "音声認識サーバーとの接続が切れました". Adds `AiDebugSpeechToken::provider` (`AiDebugSpeechProvider`, `AiDebugTranscriptionMode`).
