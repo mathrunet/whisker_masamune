@@ -16,7 +16,7 @@ let package = Package(
         .library(name: "MasamuneWhiskerAdmob", targets: ["MasamuneWhiskerAdmob"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mathrunet/whisker.git", revision: "5f727e97054197acc532bdad738147218ef2e2ef"),
+        .package(url: "https://github.com/mathrunet/whisker.git", revision: "992dc9682f3efa0726a8586edf54c82657b2db8e"),
         .package(url: "https://github.com/googleads/swift-package-manager-google-mobile-ads.git", from: "13.0.0"),
     ],
     targets: [

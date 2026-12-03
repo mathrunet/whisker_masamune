@@ -13,7 +13,7 @@ let package = Package(
         .library(name: "MasamuneWhiskerAuth0", targets: ["MasamuneWhiskerAuth0"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mathrunet/whisker.git", revision: "5f727e97054197acc532bdad738147218ef2e2ef"),
+        .package(url: "https://github.com/mathrunet/whisker.git", revision: "992dc9682f3efa0726a8586edf54c82657b2db8e"),
         .package(url: "https://github.com/auth0/Auth0.swift.git", from: "2.24.1"),
     ],
     targets: [
