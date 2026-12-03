@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **FIX** Apple and Google reauthentication on Android now report `user-mismatch` when Firebase rejects a different account with `ERROR_USER_MISMATCH`.
+
 ## 0.14.13
 
 - **NEW** `masamune-whisker-apple-sign-in`: `reauthenticate()` signs the current user in to Apple again (Firebase `reauthenticate`) and returns the Apple token to revoke before deleting the account (`AppleReauthResult` with `token` and `token_type`: the authorization code of the native sheet on iOS, `AppleTokenType::Code`; the access token of Firebase's web flow on Android, `AppleTokenType::AccessToken`). Pass it with the user's fresh ID token to Identity Toolkit `accounts:revokeToken` on a server. Rejects with `user-mismatch` (`is_user_mismatch`) when another Apple ID is chosen.
