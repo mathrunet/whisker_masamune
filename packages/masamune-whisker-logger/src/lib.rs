@@ -140,6 +140,14 @@ where
     dispatch(|adapter| adapter.send(&event));
 }
 
+/// Set (or, with `None`, clear) a user property on every adapter, in every flavor.
+///
+/// Analytics adapters attach it to later events (for example a Firebase Analytics user property).
+/// Use a fixed name and a non-personal value.
+pub fn set_user_property(name: &str, value: Option<&str>) {
+    dispatch(|adapter| adapter.set_user_property(name, value));
+}
+
 /// Report a handled error to every adapter, in every flavor.
 ///
 /// `context` should be a fixed code such as `"sync_failed"`, not user data.

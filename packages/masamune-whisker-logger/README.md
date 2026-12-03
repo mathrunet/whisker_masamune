@@ -74,6 +74,7 @@ fn prepare() -> Result<(), Box<dyn std::error::Error>> {
 |---|---|
 | Log macros | `record`, when the level passes the flavor's level and the adapter's `level()` |
 | `send` / `send_event` | `send`, in every flavor (analytics) |
+| `set_user_property` | `set_user_property`, in every flavor (analytics user properties) |
 | `report_error` | `error`, in every flavor (crash reporting) |
 | `start_trace` | `trace_start`, then `trace_stop` when the guard drops, in every flavor |
 

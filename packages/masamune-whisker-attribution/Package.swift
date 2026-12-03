@@ -1,0 +1,30 @@
+// swift-tools-version:5.9
+//
+// SwiftPM manifest for the iOS implementation of `masamune-whisker-attribution`.
+// The package name must match the crate name, and the product / target name is the
+// crate name in PascalCase (whisker-cng resolves modules by that convention).
+
+import PackageDescription
+
+let package = Package(
+    name: "masamune-whisker-attribution",
+    platforms: [.iOS(.v15), .macOS(.v13)],
+    products: [
+        .library(name: "MasamuneWhiskerAttribution", targets: ["MasamuneWhiskerAttribution"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/mathrunet/whisker.git", revision: "992dc9682f3efa0726a8586edf54c82657b2db8e"),
+    ],
+    targets: [
+        .target(
+            name: "MasamuneWhiskerAttribution",
+            dependencies: [
+                .product(name: "WhiskerModule", package: "whisker"),
+            ],
+            path: "ios/Sources/MasamuneWhiskerAttribution",
+            plugins: [
+                .plugin(name: "WhiskerModuleCodegenPlugin", package: "whisker"),
+            ]
+        ),
+    ]
+)

@@ -19,6 +19,12 @@ pub trait LoggerAdapter: Send + Sync + 'static {
         let _ = event;
     }
 
+    /// Sets (or, with `None`, clears) a user property that analytics backends attach to later
+    /// events, delivered in every flavor. The default ignores it.
+    fn set_user_property(&self, name: &str, value: Option<&str>) {
+        let _ = (name, value);
+    }
+
     /// A handled error, delivered in every flavor.
     fn error(&self, error: &(dyn Error + 'static), context: Option<&str>) {
         let _ = (error, context);

@@ -114,6 +114,17 @@ impl LoggerAdapter for FirebaseLoggerAdapter {
         });
     }
 
+    fn set_user_property(&self, name: &str, value: Option<&str>) {
+        let Some(analytics) = self.analytics else {
+            return;
+        };
+        let name = name.to_owned();
+        let value = value.map(str::to_owned);
+        self.on_ui(move || {
+            let _ = analytics.set_user_property(&name, value.as_deref());
+        });
+    }
+
     fn error(&self, error: &(dyn Error + 'static), context: Option<&str>) {
         let Some(crashlytics) = self.crashlytics else {
             return;

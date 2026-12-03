@@ -36,6 +36,7 @@ git repository or crates.io.
 | `masamune-whisker-google-maps` | [Google Map element with markers, polylines, map styles and camera control (iOS 16+)](packages/masamune-whisker-google-maps/README.md) |
 | `masamune-whisker-wakelock` | [Keep the screen awake (iOS idle timer, Android `FLAG_KEEP_SCREEN_ON`)](packages/masamune-whisker-wakelock/README.md) |
 | `masamune-whisker-in-app-review` | In-app review with store fallback |
+| `masamune-whisker-attribution` | [Install attribution (Google Play Install Referrer, Apple Ads AdServices) sent once to analytics as a user property and event](packages/masamune-whisker-attribution/README.md) |
 | `masamune-whisker-sound-effect` | [Short low-latency sound effects that follow the silent switch (iOS `.ambient` `AVAudioPlayer`, Android `SoundPool` sonification), `RuntimeSoundEffectAdapter` for tests](packages/masamune-whisker-sound-effect/README.md) |
 | `masamune-whisker-billing` | In-app subscriptions and consumable / one-time purchases |
 | `masamune-whisker-admob` | AdMob banners and full-screen ads |
@@ -170,7 +171,7 @@ while preparing the app. Each adapter prepares itself (for example the notificat
 and starts its background work (for example re-arming saved notifications); plugins read their
 settings with `XxxMasamuneAdapter::primary()`.
 
-Crates with an adapter: admob, ai-debugger, apple-sign-in, auth0, billing, experiment,
+Crates with an adapter: admob, ai-debugger, apple-sign-in, attribution, auth0, billing, experiment,
 firebase-ai, firebase-app-check, firebase-remote-config, google-sign-in, image-picker,
 in-app-review, local-notification and messaging. messaging-firebase plugs FCM into messaging's
 `MessagingMasamuneAdapter` (with `RuntimeMessagingAdapter` for the test flavor) and configures
