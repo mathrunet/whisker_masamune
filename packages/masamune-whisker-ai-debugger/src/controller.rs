@@ -1030,18 +1030,18 @@ impl AiDebugController {
         let config = &self.0.config;
         if config.project_id.is_empty() {
             return Err(AiDebugError::Config(
-                "MASAMUNE_AI_DEBUGGER_PROJECT_ID is not configured".into(),
+                "the AI debugger project ID is not configured".into(),
             ));
         }
         let base = config.endpoint.trim_end_matches('/');
         if base.is_empty() {
             return Err(AiDebugError::Config(
-                "MASAMUNE_AI_DEBUGGER_ENDPOINT is not configured".into(),
+                "the AI debugger endpoint is not configured".into(),
             ));
         }
         if config.api_key.is_empty() {
             return Err(AiDebugError::Config(
-                "MASAMUNE_AI_DEBUGGER_API_KEY is not configured".into(),
+                "the AI debugger API key is not configured".into(),
             ));
         }
         let headers = vec![

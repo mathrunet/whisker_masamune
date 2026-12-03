@@ -206,13 +206,13 @@ async fn missing_configuration_fails() {
         assert_eq!(
             controller.register().await,
             Err(AiDebugError::Config(
-                "MASAMUNE_AI_DEBUGGER_PROJECT_ID is not configured".into()
+                "the AI debugger project ID is not configured".into()
             ))
         );
         let controller = AiDebugController::new(config(&transport).api_key("")).unwrap();
         assert_eq!(
             controller.register().await.unwrap_err().to_string(),
-            "MASAMUNE_AI_DEBUGGER_API_KEY is not configured"
+            "the AI debugger API key is not configured"
         );
         assert!(transport.paths().is_empty());
     })
