@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.14
 
+- **FIX** `masamune-whisker-ai-debugger`: configuration errors no longer name the `MASAMUNE_AI_DEBUGGER_*` variables. Since hosted mode (0.14.11) keeps the request code reachable in release builds, those names were linked into prod binaries and tripped release secret scans that treat them as debugger-config markers.
 - **FIX** Apple and Google reauthentication on Android now report `user-mismatch` when Firebase rejects a different account with `ERROR_USER_MISMATCH`.
 
 ## 0.14.13
