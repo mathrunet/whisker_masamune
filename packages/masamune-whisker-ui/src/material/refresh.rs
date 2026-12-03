@@ -96,8 +96,8 @@ pub fn refresh_scroll_view(
     /// viewport height by default.
     #[prop(default = Css::new().into())]
     content_style: Signal<Css>,
-    /// Shows the platform scroll indicator.
-    #[prop(default = Signal::from(true))]
+    /// Shows the platform scroll indicator (hidden by default).
+    #[prop(default = Signal::from(false))]
     show_scroll_indicator: Signal<bool>,
     /// Called on every scroll position change (Flutter's `ScrollController` listener), for
     /// example to drive a [`SliverAppBarScrollView`](super::sliver_app_bar::SliverAppBarScrollView).
