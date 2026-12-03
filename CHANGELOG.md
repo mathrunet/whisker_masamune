@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.15
+
+- **CHANGE** Scroll indicators are hidden by default. The whisker fork (992dc968) hides the native indicator of `ScrollView` and `List` on every Host unless `show_scroll_indicator: true` is set, and `RefreshScrollView` (and `SliverAppBarScrollView`, which uses it) defaults `show_scroll_indicator` to `false`. Pass `show_scroll_indicator: true` where an indicator is wanted.
+
 ## 0.14.14
 
 - **FIX** `masamune-whisker-ai-debugger`: configuration errors no longer name the `MASAMUNE_AI_DEBUGGER_*` variables. Since hosted mode (0.14.11) keeps the request code reachable in release builds, those names were linked into prod binaries and tripped release secret scans that treat them as debugger-config markers.
