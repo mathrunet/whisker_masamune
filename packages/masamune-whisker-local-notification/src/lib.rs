@@ -81,7 +81,12 @@
 //! delegate is installed again after launch and whenever the app becomes active, so a delegate set
 //! later by another module (Firebase Messaging sets one when it is registered) is wrapped too.
 //!
-//! On Android the schedules are `AlarmManager` alarms. A tap opens the app's launch activity with
+//! On Android the schedules are `AlarmManager` alarms. The library declares only
+//! `SCHEDULE_EXACT_ALARM` up to API 32, so alarms are exact on Android 12L and earlier and inexact
+//! (`setAndAllowWhileIdle`) on Android 13 and later. An app whose core function needs exact alarms
+//! (an alarm clock or calendar) declares `USE_EXACT_ALARM` itself and completes the Google Play
+//! declaration; `USE_EXACT_ALARM` is not declared here because Google Play rejects releases that
+//! carry it without that declaration. A tap opens the app's launch activity with
 //! `FLAG_ACTIVITY_SINGLE_TOP`; the launch intent is read by [`initial_tap`] and later intents arrive
 //! through the activity's `onNewIntent`. Each tap is delivered once, and intents relaunched from the
 //! recent apps are ignored.

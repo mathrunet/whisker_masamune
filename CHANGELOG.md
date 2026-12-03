@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.12
 
+- **FIX** `masamune-whisker-local-notification`: no longer declares `android.permission.USE_EXACT_ALARM`. Google Play restricts it to alarm clock and calendar apps and rejects releases that carry it without the exact alarm declaration. Schedules stay exact on Android 12L and earlier (`SCHEDULE_EXACT_ALARM`, `maxSdkVersion=32`) and fall back to inexact alarms on Android 13 and later unless the app declares `USE_EXACT_ALARM` itself.
 - **NEW** `masamune-whisker-ai-debugger`: third request type `基準改善` (workflow improvement) that prefixes the improve command (`AiDebuggerConfig::improve_command`, derived from an edit command ending in `:edit`, e.g. `/dev:habaki:edit` gives `/dev:habaki:improve`; default `/dev:kiwame:improve`). The request type selector cycles `不具合修正` → `要件修正` → `基準改善`.
 
 ## 0.14.11
