@@ -1,6 +1,6 @@
 // Google sign-in. iOS signs in with the Google Sign-In SDK and hands its tokens to Firebase Auth
 // (`GoogleAuthProvider.credential(withIDToken:accessToken:)`). Linking to the current (e.g. anonymous)
-// user uses the same screen. Mirrors GoogleSignInModule.kt, which uses Firebase's web flow.
+// user and reauthentication use the same screen. Mirrors GoogleSignInModule.kt, which uses Firebase's web flow.
 //
 // The SDK runs in ASWebAuthenticationSession (AppAuth), which receives the redirect itself, so the
 // app delegate does not need to forward `application(_:open:options:)` to `GIDSignIn.handle(_:)`.
@@ -50,6 +50,36 @@ public final class GoogleSignInModule: Module {
                             return Bridge.reject(promise, "no user")
                         }
                         user.link(with: credential) { result, error in
+                            Self.complete(result, error, promise)
+                        }
+                    }
+                }
+            }
+
+            // reauthenticate({ scopes? }) -> { uid, isNewUser } — signs the current user in to Google again.
+            // Rejects with "user-mismatch" for another Google account, "cancelled" on cancel or "no user".
+            AsyncFunction("reauthenticate") { args, promise in
+                let scopes = Self.scopes(Bridge.args(args))
+                Bridge.onMain {
+                    do {
+                        try FirebaseBoot.ensure()
+                    } catch {
+                        return Bridge.reject(promise, error)
+                    }
+                    guard Presenter.topViewController() != nil, Auth.auth().currentUser != nil else {
+                        return Bridge.reject(promise, Presenter.topViewController() == nil ? "no activity" : "no user")
+                    }
+                    Self.authorize(scopes, promise) { credential in
+                        guard let user = Auth.auth().currentUser else {
+                            return Bridge.reject(promise, "no user")
+                        }
+                        user.reauthenticate(with: credential) { result, error in
+                            if let error {
+                                let ns = error as NSError
+                                if ns.domain == AuthErrorDomain, AuthErrorCode(rawValue: ns.code) == .userMismatch {
+                                    return Bridge.reject(promise, "user-mismatch")
+                                }
+                            }
                             Self.complete(result, error, promise)
                         }
                     }

@@ -40,6 +40,11 @@ pub fn is_already_registered(error: &NativeError) -> bool {
     error.0 == "already-registered"
 }
 
+/// Whether reauthentication failed because the Google account differs from the one linked to the user.
+pub fn is_user_mismatch(error: &NativeError) -> bool {
+    error.0 == "user-mismatch"
+}
+
 /// Signs in with Google and makes it the current Firebase Auth user (scopes:
 /// [`GoogleSignInMasamuneAdapter::scopes`], email and profile by default).
 pub async fn sign_in() -> NativeResult<GoogleSignInResult> {
@@ -52,5 +57,14 @@ pub async fn sign_in() -> NativeResult<GoogleSignInResult> {
 pub async fn link() -> NativeResult<GoogleSignInResult> {
     module()
         .call_async("link", &json!({ "scopes": adapter::scopes() }))
+        .await
+}
+
+/// Signs the current user in to Google again so sensitive operations (such as deleting the
+/// account) see a recent sign-in time. Rejects with `user-mismatch` for another Google account,
+/// `cancelled` on cancel and `no user` without a user.
+pub async fn reauthenticate() -> NativeResult<GoogleSignInResult> {
+    module()
+        .call_async("reauthenticate", &json!({ "scopes": adapter::scopes() }))
         .await
 }

@@ -47,7 +47,7 @@ where
     calls.take()
 }
 
-use masamune_whisker_google_sign_in::{GoogleSignInMasamuneAdapter, link, sign_in};
+use masamune_whisker_google_sign_in::{GoogleSignInMasamuneAdapter, link, reauthenticate, sign_in};
 
 #[test]
 fn requests_the_adapter_scopes() {
@@ -81,4 +81,13 @@ fn requests_the_default_scopes_without_an_adapter() {
         calls[0].1,
         serde_json::json!({ "scopes": ["email", "profile"] })
     );
+}
+
+#[test]
+fn reauthenticate_requests_the_adapter_scopes() {
+    let calls = run(MasamuneAdapters::new(), r#"{"uid":"u"}"#, || async {
+        let result = reauthenticate().await.unwrap();
+        assert_eq!(result.uid.as_deref(), Some("u"));
+    });
+    assert_eq!(calls[0].0, "reauthenticate");
 }

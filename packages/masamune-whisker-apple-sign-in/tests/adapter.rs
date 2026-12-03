@@ -47,7 +47,9 @@ where
     calls.take()
 }
 
-use masamune_whisker_apple_sign_in::{AppleSignInMasamuneAdapter, link, sign_in};
+use masamune_whisker_apple_sign_in::{
+    AppleSignInMasamuneAdapter, AppleTokenType, link, reauthenticate, sign_in,
+};
 
 #[test]
 fn requests_the_adapter_scopes() {
@@ -80,5 +82,27 @@ fn requests_the_default_scopes_without_an_adapter() {
     assert_eq!(
         calls[0].1,
         serde_json::json!({ "scopes": ["email", "name"] })
+    );
+}
+
+#[test]
+fn reauthenticate_returns_the_token_to_revoke() {
+    let calls = run(
+        MasamuneAdapters::new(),
+        r#"{"uid":"u","token":"c","tokenType":"CODE"}"#,
+        || async {
+            let result = reauthenticate().await.unwrap();
+            assert_eq!(result.uid.as_deref(), Some("u"));
+            assert_eq!(result.token.as_deref(), Some("c"));
+            assert_eq!(result.token_type, Some(AppleTokenType::Code));
+            assert_eq!(AppleTokenType::AccessToken.as_str(), "ACCESS_TOKEN");
+        },
+    );
+    assert_eq!(
+        calls[0],
+        (
+            "reauthenticate".into(),
+            serde_json::json!({ "scopes": ["email", "name"] })
+        )
     );
 }

@@ -1,5 +1,5 @@
 // Google sign-in. Like the Flutter version (masamune_auth_google_firebase), signs in with Firebase Auth's OAuthProvider (web screen).
-// Linking to an anonymous user (link) uses the same screen.
+// Linking to an anonymous user (link) and reauthentication use the same screen.
 
 package net.mathru.whisker.google_sign_in
 
@@ -7,6 +7,7 @@ import android.app.Activity
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.OAuthProvider
 import rs.whisker.runtime.Module
@@ -41,6 +42,18 @@ class GoogleSignInModule : Module() {
             }
             complete(user.startActivityForLinkWithProvider(activity, provider(Bridge.args(args))), promise)
         }
+
+        // reauthenticate({ scopes? }) -> { uid, isNewUser } — signs the current user in to Google again.
+        // Rejects with "user-mismatch" for another Google account, "cancelled" on cancel or "no user".
+        AsyncFunction("reauthenticate") { args, promise ->
+            val activity: Activity? = appContext.currentActivity
+            val user = FirebaseAuth.getInstance().currentUser
+            if (activity == null || user == null) {
+                Bridge.reject(promise, if (activity == null) "no activity" else "no user")
+                return@AsyncFunction
+            }
+            complete(user.startActivityForReauthenticateWithProvider(activity, provider(Bridge.args(args))), promise)
+        }
     }
 
     private fun provider(args: org.json.JSONObject): OAuthProvider {
@@ -64,6 +77,8 @@ class GoogleSignInModule : Module() {
         }.addOnFailureListener { error ->
             val message = error.message ?: ""
             when {
+                error is FirebaseAuthInvalidUserException && error.errorCode == "ERROR_USER_MISMATCH" ->
+                    Bridge.reject(promise, "user-mismatch")
                 error is FirebaseAuthUserCollisionException -> Bridge.reject(promise, "already-registered")
                 message.contains("canceled", ignoreCase = true) || message.contains("cancelled", ignoreCase = true) ->
                     Bridge.reject(promise, "cancelled")

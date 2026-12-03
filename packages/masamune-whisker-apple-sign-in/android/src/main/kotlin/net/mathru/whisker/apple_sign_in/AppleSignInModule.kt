@@ -1,5 +1,5 @@
 // Sign in with Apple. Android has no OS-level support, so this signs in with Firebase Auth's OAuthProvider (web screen).
-// Linking to an anonymous user (link) uses the same screen.
+// Linking to an anonymous user (link) and reauthentication before deleting an account use the same screen.
 
 package net.mathru.whisker.apple_sign_in
 
@@ -7,7 +7,9 @@ import android.app.Activity
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.OAuthCredential
 import com.google.firebase.auth.OAuthProvider
 import rs.whisker.runtime.Module
 import rs.whisker.runtime.ModuleDefinition
@@ -41,6 +43,36 @@ class AppleSignInModule : Module() {
             }
             complete(user.startActivityForLinkWithProvider(activity, provider(Bridge.args(args))), promise)
         }
+
+        // reauthenticate({ scopes? }) -> { uid, token, tokenType: "ACCESS_TOKEN" } — signs the current user in to
+        // Apple again and returns the Apple access token to revoke. Rejects with "user-mismatch" for another
+        // Apple ID, "cancelled" on cancel or "no user".
+        AsyncFunction("reauthenticate") { args, promise ->
+            val activity: Activity? = appContext.currentActivity
+            val user = FirebaseAuth.getInstance().currentUser
+            if (activity == null || user == null) {
+                Bridge.reject(promise, if (activity == null) "no activity" else "no user")
+                return@AsyncFunction
+            }
+            user.startActivityForReauthenticateWithProvider(activity, provider(Bridge.args(args)))
+                .addOnSuccessListener { result ->
+                    val token = (result.credential as? OAuthCredential)?.accessToken
+                    Bridge.resolve(
+                        promise,
+                        mapOf(
+                            "uid" to result.user?.uid,
+                            "token" to token,
+                            "tokenType" to if (token == null) null else "ACCESS_TOKEN",
+                        ),
+                    )
+                }.addOnFailureListener { error ->
+                    if (error is FirebaseAuthInvalidUserException && error.errorCode == "ERROR_USER_MISMATCH") {
+                        Bridge.reject(promise, "user-mismatch")
+                    } else {
+                        fail(error, promise)
+                    }
+                }
+        }
     }
 
     private fun provider(args: org.json.JSONObject): OAuthProvider {
@@ -58,14 +90,16 @@ class AppleSignInModule : Module() {
                     "isNewUser" to (result.additionalUserInfo?.isNewUser ?: false),
                 ),
             )
-        }.addOnFailureListener { error ->
-            val message = error.message ?: ""
-            when {
-                error is FirebaseAuthUserCollisionException -> Bridge.reject(promise, "already-registered")
-                message.contains("canceled", ignoreCase = true) || message.contains("cancelled", ignoreCase = true) ->
-                    Bridge.reject(promise, "cancelled")
-                else -> Bridge.reject(promise, error)
-            }
+        }.addOnFailureListener { error -> fail(error, promise) }
+    }
+
+    private fun fail(error: Exception, promise: rs.whisker.runtime.WhiskerPromise) {
+        val message = error.message ?: ""
+        when {
+            error is FirebaseAuthUserCollisionException -> Bridge.reject(promise, "already-registered")
+            message.contains("canceled", ignoreCase = true) || message.contains("cancelled", ignoreCase = true) ->
+                Bridge.reject(promise, "cancelled")
+            else -> Bridge.reject(promise, error)
         }
     }
 }

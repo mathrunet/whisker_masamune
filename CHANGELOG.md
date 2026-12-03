@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.13
+
+- **NEW** `masamune-whisker-apple-sign-in`: `reauthenticate()` signs the current user in to Apple again (Firebase `reauthenticate`) and returns the Apple token to revoke before deleting the account (`AppleReauthResult` with `token` and `token_type`: the authorization code of the native sheet on iOS, `AppleTokenType::Code`; the access token of Firebase's web flow on Android, `AppleTokenType::AccessToken`). Pass it with the user's fresh ID token to Identity Toolkit `accounts:revokeToken` on a server. Rejects with `user-mismatch` (`is_user_mismatch`) when another Apple ID is chosen.
+- **NEW** `masamune-whisker-google-sign-in`: `reauthenticate()` signs the current user in to Google again so sensitive operations such as account deletion see a recent sign-in; `is_user_mismatch` for another Google account.
+
 ## 0.14.12
 
 - **FIX** `masamune-whisker-local-notification`: no longer declares `android.permission.USE_EXACT_ALARM`. Google Play restricts it to alarm clock and calendar apps and rejects releases that carry it without the exact alarm declaration. Schedules stay exact on Android 12L and earlier (`SCHEDULE_EXACT_ALARM`, `maxSdkVersion=32`) and fall back to inexact alarms on Android 13 and later unless the app declares `USE_EXACT_ALARM` itself.
