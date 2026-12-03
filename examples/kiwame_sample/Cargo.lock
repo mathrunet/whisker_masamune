@@ -837,7 +837,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "masamune-whisker-adapter"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "masamune-whisker-logger",
  "whisker",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-ai-debugger"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-app-control"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "anyhow",
  "masamune-whisker-bridge",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-appearance"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "log",
  "masamune-whisker-app-control",
@@ -896,11 +896,11 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-auth"
-version = "0.14.15"
+version = "0.14.16"
 
 [[package]]
 name = "masamune-whisker-boot"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "log",
  "masamune-whisker-app-control",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-bridge"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "serde",
  "serde_json",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-device-info"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "masamune-whisker-bridge",
  "serde",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-functions"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "log",
  "masamune-whisker-auth",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-localize"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "anyhow",
  "log",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-logger"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "log",
  "web-sys",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-ui"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "chrono",
  "log",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "masamune-whisker-view-capture"
-version = "0.14.15"
+version = "0.14.16"
 dependencies = [
  "whisker",
 ]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.16
+
+- **NEW** `masamune-whisker-attribution`: install attribution sent once to analytics. `AttributionMasamuneAdapter` reads the campaign of the install on the first launch, from the Google Play Install Referrer (`utm_source` / `utm_campaign`) on Android and from Apple Ads through AdServices (Attribution API, retried on 404) on iOS 14.3+. When there is a campaign, it sets the user property `shinogi_campaign` to `ad:<campaign>` and sends the event `shinogi_attribution` (`source`, `campaign`) through `masamune-whisker-logger`. Both names are configurable. Installs without a campaign, or whose value would exceed 36 characters, send nothing. The progress is stored in the local store. Read failures are retried on later launches up to `max_attempts` (default 3). The raw readers are `install_referrer`, `apple_ads_attribution` and `fetch_attribution`.
+- **NEW** `masamune-whisker-logger`: `set_user_property(name, value)` sends a user property to every adapter through the new `LoggerAdapter::set_user_property`, which ignores it by default. `FirebaseLoggerAdapter` sets it as a Firebase Analytics user property.
+
 ## 0.14.15
 
 - **CHANGE** Scroll indicators are hidden by default. The whisker fork (992dc968) hides the native indicator of `ScrollView` and `List` on every Host unless `show_scroll_indicator: true` is set, and `RefreshScrollView` (and `SliverAppBarScrollView`, which uses it) defaults `show_scroll_indicator` to `false`. Pass `show_scroll_indicator: true` where an indicator is wanted.
