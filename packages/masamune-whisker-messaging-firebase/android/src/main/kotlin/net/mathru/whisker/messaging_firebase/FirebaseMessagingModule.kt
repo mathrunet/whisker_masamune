@@ -1,8 +1,13 @@
 package net.mathru.whisker.messaging_firebase
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.RemoteMessage
@@ -11,6 +16,7 @@ import rs.whisker.runtime.ModuleDefinition
 import rs.whisker.runtime.WhiskerApplication
 import rs.whisker.runtime.WhiskerModule
 import rs.whisker.runtime.WhiskerValue
+import java.util.concurrent.atomic.AtomicInteger
 
 @WhiskerModule
 class FirebaseMessagingModule : Module() {
@@ -20,21 +26,9 @@ class FirebaseMessagingModule : Module() {
 
         MessagingHub.attach(this@FirebaseMessagingModule)
 
+        // Android 13+ needs the runtime POST_NOTIFICATIONS permission; show the system prompt when it is not granted.
         AsyncFunction("requestPermission") { _, promise ->
-            val context = WhiskerApplication.appContext
-            if (context == null) {
-                Bridge.resolve(promise, false)
-                return@AsyncFunction
-            }
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                Bridge.resolve(promise, true)
-                return@AsyncFunction
-            }
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            Bridge.resolve(promise, granted)
+            NotificationPermission.request(appContext.currentActivity) { granted -> Bridge.resolve(promise, granted) }
         }
 
         AsyncFunction("getToken") { _, promise ->
@@ -60,6 +54,38 @@ class FirebaseMessagingModule : Module() {
 
     internal fun emitMessage(payload: Map<String, Any?>) {
         sendEvent("message", Bridge.event(payload))
+    }
+}
+
+internal object NotificationPermission {
+    private val requestCounter = AtomicInteger(0)
+
+    private fun granted(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Shows the system prompt if needed, then answers whether notifications may be posted (on the main thread). */
+    fun request(activity: Activity?, done: (Boolean) -> Unit) {
+        Bridge.onMain {
+            val context = activity ?: WhiskerApplication.appContext
+            if (context == null) {
+                done(false)
+                return@onMain
+            }
+            val component = activity as? ComponentActivity
+            if (granted(context) || component == null) {
+                done(granted(context))
+                return@onMain
+            }
+            val key = "masamune_whisker_messaging_permission_${requestCounter.incrementAndGet()}"
+            var launcher: ActivityResultLauncher<String>? = null
+            launcher = component.activityResultRegistry.register(key, ActivityResultContracts.RequestPermission()) {
+                launcher?.unregister()
+                done(granted(context))
+            }
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 }
 

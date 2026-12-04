@@ -27,6 +27,14 @@ public final class FirebaseMessagingModule: Module {
 
             // requestPermission() -> Bool
             AsyncFunction("requestPermission") { _, promise in
+                // Configure Firebase before registering with APNs so Messaging's app delegate proxy
+                // receives the APNs device token (FCM tokens cannot be issued without it).
+                Bridge.onMain {
+                    try? FirebaseBoot.ensure()
+                    if FirebaseApp.app() != nil {
+                        MessagingBridge.shared.ensureDelegate()
+                    }
+                }
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
                     if let error {
                         Bridge.reject(promise, error)
@@ -47,12 +55,18 @@ public final class FirebaseMessagingModule: Module {
                     do {
                         try FirebaseBoot.ensure()
                         MessagingBridge.shared.ensureDelegate()
-                        Messaging.messaging().register { error in
+                        // `register(completion:)` is the Firebase Installation ID API: it fails unless
+                        // FirebaseMessagingInstallationIdEnabled is YES and never yields an FCM token.
+                        // Servers send with FCM registration tokens, so fetch the token instead.
+                        Messaging.messaging().token { token, error in
                             if let error {
                                 Bridge.reject(promise, error)
                                 return
                             }
-                            Bridge.resolve(promise, MessagingBridge.shared.currentToken)
+                            if let token, !token.isEmpty {
+                                MessagingBridge.shared.updateToken(token)
+                            }
+                            Bridge.resolve(promise, token ?? MessagingBridge.shared.currentToken)
                         }
                     } catch {
                         Bridge.reject(promise, error)
@@ -65,7 +79,7 @@ public final class FirebaseMessagingModule: Module {
                 Bridge.onMain {
                     do {
                         try FirebaseBoot.ensure()
-                        Messaging.messaging().unregister { error in
+                        Messaging.messaging().deleteToken { error in
                             if let error {
                                 Bridge.reject(promise, error)
                                 return
@@ -105,6 +119,14 @@ private final class MessagingBridge: NSObject, MessagingDelegate {
 
     func clearToken() {
         latestToken = nil
+    }
+
+    func updateToken(_ token: String) {
+        guard token != latestToken else { return }
+        latestToken = token
+        if observingToken {
+            module?.sendEvent("tokenRefresh", .string(token))
+        }
     }
 
     func ensureDelegate() {
@@ -148,9 +170,6 @@ private final class MessagingBridge: NSObject, MessagingDelegate {
 
     func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
         guard let token = fcmToken, !token.isEmpty else { return }
-        latestToken = token
-        if observingToken {
-            module?.sendEvent("tokenRefresh", .string(token))
-        }
+        updateToken(token)
     }
 }
