@@ -1,5 +1,7 @@
 # whisker_masamune
 
+<a href="https://github.com/sponsors/mathrunet"><img src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=ff69b4&link=https://github.com/sponsors/mathrunet" alt="GitHub Sponsor" /></a>
+
 Native modules and app foundations for [Whisker](https://whisker.rs) apps, extracted from the
 apps built with the Masamune framework. Every crate is published from this workspace as
 `masamune-whisker-*`.
@@ -240,6 +242,12 @@ scripts/whisker-fork.sh cli     # install the whisker CLI of that revision
 ```
 
 Apps copy `scripts/whisker-fork.sh` and run the same `check` / `cli` steps in CI.
+
+## Sponsors
+
+Sponsors are always welcome. Thank you for your support!
+
+[https://github.com/sponsors/mathrunet](https://github.com/sponsors/mathrunet)
 
 ## License
 
