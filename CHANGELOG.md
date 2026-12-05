@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.17
+
+- **NEW** `masamune-whisker-model`: `CacheOptions::with_memory_limit(n)` caps the in-memory layer of `CachedStore`. When it grows past `n` rows, the least recently stored or peeked rows are dropped at once down to 90% of the limit; they are still served from the on-device cache or the server. `CachedStore::clear_memory()` empties the in-memory layer without starting a new session (for example on a memory warning), and `memory_len()` returns its size. Stores that write many rows over a long session no longer grow without bound.
+- **FIX** `masamune-whisker-messaging-firebase`: requests the notification permission and fetches FCM tokens correctly.
+
 ## 0.14.16
 
 - **NEW** `masamune-whisker-attribution`: install attribution sent once to analytics. `AttributionMasamuneAdapter` reads the campaign of the install on the first launch, from the Google Play Install Referrer (`utm_source` / `utm_campaign`) on Android and from Apple Ads through AdServices (Attribution API, retried on 404) on iOS 14.3+. When there is a campaign, it sets the user property `shinogi_campaign` to `ad:<campaign>` and sends the event `shinogi_attribution` (`source`, `campaign`) through `masamune-whisker-logger`. Both names are configurable. Installs without a campaign, or whose value would exceed 36 characters, send nothing. The progress is stored in the local store. Read failures are retried on later launches up to `max_attempts` (default 3). The raw readers are `install_referrer`, `apple_ads_attribution` and `fetch_attribution`.
