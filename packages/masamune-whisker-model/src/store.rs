@@ -13,6 +13,9 @@
 //!   read or written in the current session. Cacheable rows are served from it before the
 //!   on-device cache, and [`CachedStore::peek`] returns any row synchronously (including rows
 //!   rejected by the filter) so screens can show it without a loading state.
+//!   [`CacheOptions::memory_limit`] caps it for stores that see many rows over a long session
+//!   (least recently stored or peeked rows are dropped first), and
+//!   [`CachedStore::clear_memory`] empties it, for example on a memory warning.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -71,6 +74,8 @@ pub struct CacheOptions {
     pub cache_filter: Option<CacheFilter>,
     /// Keeps rows in memory for the current session (enabled by default).
     pub memory: bool,
+    /// Maximum number of rows kept in memory (`None` keeps every row of the session).
+    pub memory_limit: Option<usize>,
 }
 
 impl CacheOptions {
@@ -81,6 +86,7 @@ impl CacheOptions {
             ttl: None,
             cache_filter: None,
             memory: true,
+            memory_limit: None,
         }
     }
 
@@ -102,6 +108,14 @@ impl CacheOptions {
     /// Enables or disables the in-memory layer.
     pub fn with_memory(mut self, memory: bool) -> Self {
         self.memory = memory;
+        self
+    }
+
+    /// Caps the in-memory layer at `limit` rows. When it grows past the limit, the least
+    /// recently stored or peeked rows are dropped (they are still read from the on-device
+    /// cache or the server).
+    pub fn with_memory_limit(mut self, limit: usize) -> Self {
+        self.memory_limit = Some(limit.max(1));
         self
     }
 }
@@ -128,8 +142,13 @@ impl ReadOptions {
 
 type SharedRead = Shared<LocalBoxFuture<'static, ApiResult<Option<Row>>>>;
 
-/// Last known value of a row (`None` when it is known not to exist) and when it was stored.
-type MemoryEntry = (Option<Row>, i64);
+/// Last known value of a row (`None` when it is known not to exist), when it was stored, and
+/// when it was last stored or peeked (a counter used to drop the least recently used rows).
+struct MemoryEntry {
+    row: Option<Row>,
+    cached_at: i64,
+    used: u64,
+}
 
 fn cache_error(error: CacheError) -> ApiError {
     ApiError::Other(error.to_string())
@@ -143,6 +162,7 @@ pub struct CachedStore<R: RemoteStore + 'static> {
     generation: Rc<Cell<u64>>,
     inflight: Rc<RefCell<HashMap<String, SharedRead>>>,
     memory: Rc<RefCell<HashMap<String, MemoryEntry>>>,
+    memory_clock: Cell<u64>,
 }
 
 impl<R: RemoteStore + 'static> CachedStore<R> {
@@ -156,6 +176,7 @@ impl<R: RemoteStore + 'static> CachedStore<R> {
             generation: Rc::new(Cell::new(0)),
             inflight: Rc::new(RefCell::new(HashMap::new())),
             memory: Rc::new(RefCell::new(HashMap::new())),
+            memory_clock: Cell::new(0),
         }
     }
 
@@ -171,14 +192,56 @@ impl<R: RemoteStore + 'static> CachedStore<R> {
         format!("{database}\u{1}{table}\u{1}{id}")
     }
 
+    fn tick(&self) -> u64 {
+        let used = self.memory_clock.get().wrapping_add(1);
+        self.memory_clock.set(used);
+        used
+    }
+
     fn remember(&self, generation: u64, database: &str, table: &str, id: &str, row: Option<&Row>) {
         if !self.options.memory || generation != self.generation.get() {
             return;
         }
-        self.memory.borrow_mut().insert(
+        self.insert_memory(
             Self::memory_key(database, table, id),
-            (row.cloned(), now_ms()),
+            row.cloned(),
+            now_ms(),
         );
+    }
+
+    fn insert_memory(&self, key: String, row: Option<Row>, cached_at: i64) {
+        let used = self.tick();
+        let mut memory = self.memory.borrow_mut();
+        memory.insert(
+            key,
+            MemoryEntry {
+                row,
+                cached_at,
+                used,
+            },
+        );
+        if let Some(limit) = self.options.memory_limit
+            && memory.len() > limit
+        {
+            // Trim to 90% of the limit at once so a burst of writes does not rescan every time.
+            let keep = limit - limit / 10;
+            let mut used: Vec<u64> = memory.values().map(|entry| entry.used).collect();
+            let drop = used.len() - keep;
+            let (_, threshold, _) = used.select_nth_unstable(drop - 1);
+            let threshold = *threshold;
+            memory.retain(|_, entry| entry.used > threshold);
+        }
+    }
+
+    /// Empties the in-memory layer (for example on a memory warning). The on-device cache and
+    /// the current session are kept.
+    pub fn clear_memory(&self) {
+        self.memory.borrow_mut().clear();
+    }
+
+    /// Number of rows held in memory.
+    pub fn memory_len(&self) -> usize {
+        self.memory.borrow().len()
     }
 
     /// Last known value of a row in this session, read synchronously from memory.
@@ -187,10 +250,14 @@ impl<R: RemoteStore + 'static> CachedStore<R> {
     /// Rows rejected by [`CacheOptions::cache_filter`] are returned too, so the value may be
     /// stale: use it to render immediately and refresh with [`CachedStore::load`] when needed.
     pub fn peek(&self, database: &str, table: &str, id: &str) -> Option<Option<Row>> {
+        let used = self.tick();
         self.memory
-            .borrow()
-            .get(&Self::memory_key(database, table, id))
-            .map(|(row, _)| row.clone())
+            .borrow_mut()
+            .get_mut(&Self::memory_key(database, table, id))
+            .map(|entry| {
+                entry.used = used;
+                entry.row.clone()
+            })
     }
 
     fn cacheable(&self, table: &str, row: &Row) -> bool {
@@ -216,7 +283,11 @@ impl<R: RemoteStore + 'static> CachedStore<R> {
 
     /// Cached row, if any (and fresh): from memory first, then from the on-device cache.
     pub async fn cached(&self, database: &str, table: &str, id: &str) -> Option<Row> {
-        if let Some((Some(row), cached_at)) = self
+        if let Some(MemoryEntry {
+            row: Some(row),
+            cached_at,
+            ..
+        }) = self
             .memory
             .borrow()
             .get(&Self::memory_key(database, table, id))
@@ -240,9 +311,7 @@ impl<R: RemoteStore + 'static> CachedStore<R> {
             && generation == self.generation.get()
             && !self.memory.borrow().contains_key(&key)
         {
-            self.memory
-                .borrow_mut()
-                .insert(key, (Some(doc.data.clone()), doc.cached_at));
+            self.insert_memory(key, Some(doc.data.clone()), doc.cached_at);
         }
         Some(doc.data)
     }
@@ -785,6 +854,53 @@ mod tests {
             )
             .await;
         assert!(store.peek("db", "user", "u").is_some());
+    }
+
+    #[tokio::test]
+    async fn caps_memory_and_keeps_recently_peeked_rows() {
+        let remote = Rc::new(FakeRemote::default());
+        let store = CachedStore::new(
+            remote.clone(),
+            None,
+            CacheOptions::new("test").with_memory_limit(10),
+        );
+        let session = store.session();
+        store
+            .write_cache(
+                session,
+                "db",
+                "track",
+                "hot",
+                Some(&row(json!({"id": "hot"}))),
+            )
+            .await;
+        for index in 0..100 {
+            let id = format!("t{index}");
+            store
+                .write_cache(session, "db", "track", &id, Some(&row(json!({"id": id}))))
+                .await;
+            assert!(
+                store.peek("db", "track", "hot").is_some(),
+                "peeked rows stay"
+            );
+            assert!(store.memory_len() <= 10);
+        }
+        assert!(
+            store.peek("db", "track", "t99").is_some(),
+            "latest rows stay"
+        );
+        assert_eq!(
+            store.peek("db", "track", "t0"),
+            None,
+            "oldest rows are dropped"
+        );
+        store.clear_memory();
+        assert_eq!(store.memory_len(), 0);
+        assert_eq!(
+            store.session(),
+            session,
+            "clearing memory keeps the session"
+        );
     }
 
     #[tokio::test]
