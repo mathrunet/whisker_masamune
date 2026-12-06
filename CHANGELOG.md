@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.18
+
+- **FIX** `masamune-whisker-messaging-firebase`: tapping a push notification now reaches the app. iOS installs a `UNUserNotificationCenterDelegate` that forwards taps as `messageOpened` (a cold-start tap is returned by `getInitialMessage()` or, if it arrives later, delivered once `messageOpened` is observed), and Android reads the launch intent for `getInitialMessage()` and emits `messageOpened` from `onNewIntent`. Before this, `latest_opened_message()` never changed and apps could not open the screen a notification pointed to.
+
 ## 0.14.17
 
 - **NEW** `masamune-whisker-model`: `CacheOptions::with_memory_limit(n)` caps the in-memory layer of `CachedStore`. When it grows past `n` rows, the least recently stored or peeked rows are dropped at once down to 90% of the limit; they are still served from the on-device cache or the server. `CachedStore::clear_memory()` empties the in-memory layer without starting a new session (for example on a memory warning), and `memory_len()` returns its size. Stores that write many rows over a long session no longer grow without bound.
