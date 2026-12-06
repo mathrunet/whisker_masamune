@@ -30,6 +30,7 @@ use crate::types::{
     AiDebugAccount, AiDebugAuthSnapshot, AiDebugAuthState, AiDebugCameraPicture, AiDebugModel,
     AiDebugPermissionMode, AiDebugPurchaseProduct,
 };
+use crate::visibility::{hide_for_launch, is_hidden_for_launch};
 
 const TOGGLE_SIZE: f32 = 52.0;
 const CONTROL_SIZE: f32 = 40.0;
@@ -196,6 +197,8 @@ struct Ui {
     refresh: RwSignal<u64>,
     selected_product: RwSignal<Option<String>>,
     selected_picture: RwSignal<Option<String>>,
+    /// Hidden until the app restarts ([`hide_for_launch`]).
+    hidden: RwSignal<bool>,
     #[cfg(feature = "voice")]
     voice_state: RwSignal<crate::voice::session::VoiceState>,
     /// Interim transcript of the voice input.
@@ -282,6 +285,7 @@ pub fn ai_debugger(controller: AiDebugController, children: Children) -> Element
         refresh: signal(0),
         selected_product: signal(None),
         selected_picture: signal(None),
+        hidden: signal(is_hidden_for_launch()),
         #[cfg(feature = "voice")]
         voice_state: signal(crate::voice::session::VoiceState::Idle),
         #[cfg(feature = "voice")]
@@ -353,15 +357,17 @@ pub fn ai_debugger(controller: AiDebugController, children: Children) -> Element
                 {children()}
             }
             AuthObservation(ctx: ctx)
-            Show(when: move || ui.notification.with(Option::is_some)) {
-                IncidentNotification(ui: ui)
-            }
-            Floating(ctx: ctx)
-            Show(when: move || ui.preview.with(Option::is_some)) {
-                Preview(ui: ui)
-            }
-            Show(when: move || ui.settings_open.get()) {
-                SettingsDialog(ctx: ctx)
+            Show(when: move || !ui.hidden.get()) {
+                Show(when: move || ui.notification.with(Option::is_some)) {
+                    IncidentNotification(ui: ui)
+                }
+                Floating(ctx: ctx)
+                Show(when: move || ui.preview.with(Option::is_some)) {
+                    Preview(ui: ui)
+                }
+                Show(when: move || ui.settings_open.get()) {
+                    SettingsDialog(ctx: ctx)
+                }
             }
         }
     }
@@ -2052,6 +2058,16 @@ fn open_settings(ctx: &Ctx) {
     ui.settings_open.set(true);
 }
 
+/// Hides the whole overlay until the app restarts. The draft settings are discarded like Cancel.
+fn hide_ui(ui: Ui) {
+    hide_for_launch();
+    ui.settings_open.set(false);
+    ui.expanded.set(false);
+    ui.preview.set(None);
+    ui.notification.set(None);
+    ui.hidden.set(true);
+}
+
 fn save_settings(ctx: &Ctx) {
     let ui = ctx.ui;
     let (Some(model), Some(indicator)) = (
@@ -2161,6 +2177,17 @@ fn settings_dialog(ctx: Ctx) -> Element {
                         TimeoutField(text: ui.model_timeout, title: "モデル読込")
                         TimeoutField(text: ui.indicator_timeout, title: "インジケーター")
                     }
+                    View(
+                        accessibility: Accessibility::new()
+                            .identifier("ai_debugger_hide")
+                            .label("AI Debuggerを非表示")
+                            .role(AccessibilityRole::Button),
+                        style: chip_style(false).margin_top(px(8)),
+                        on_tap: move |_| hide_ui(ui),
+                    ) {
+                        Text(value: "この起動中は非表示", style: label(TEXT_COLOR, 13.0, true))
+                    }
+                    Text(value: "再表示にはアプリの再起動が必要です", style: label(SUB_TEXT_COLOR, 11.0, false))
                 }
                 Show(when: move || !error.get().is_empty()) {
                     Text(value: error, style: label(ERROR_COLOR, 12.0, false))

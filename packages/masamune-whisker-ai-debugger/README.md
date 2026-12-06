@@ -92,6 +92,10 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
   dialog chooses the provider, the model and mode for error and performance incidents (the mode
   defaults to `bypassPermissions`, so automatic sessions investigate and fix without waiting for
   plan approval), and the slow-operation thresholds. Settings are saved per project with `whisker-local-store`.
+  The `この起動中は非表示` button at the bottom of the dialog hides the whole debugger UI (button,
+  panel, notifications) until the app restarts, for example before taking store screenshots;
+  incidents are still detected and sent. Nothing is saved, so the debugger shows again on the next
+  launch. Apps can do the same with `hide_for_launch()` and read it with `is_hidden_for_launch()`.
 - **Unexpected errors**: panics (`install_panic_hook`) and `report_error` calls (through the
   logger adapter) become `exception` incidents with a screenshot. Set
   `report_handled_errors(false)` to send handled errors as `error` breadcrumbs only.
@@ -300,6 +304,7 @@ let config = ai_debugger_config!(flavor)
 | `デバッグ課金 商品選択` (1×1 node before the product chips), `デバッグ強制課金実行`, `課金解除 <id>` | Purchase panel |
 | `デバッグカメラ 画像選択` (1×1 node before the picture chips), `デバッグカメラ画像設定実行`, `カメラ画像解除 <id>` | Camera panel |
 | `AI Debugger provider <name or automatic>`, `設定を閉じる`, `プレビューを閉じる`, `AI入力へ戻る` | Settings, preview and back buttons |
+| `ai_debugger_hide` / `AI Debuggerを非表示` | Settings button that hides the debugger until the app restarts |
 
 ## Testing
 

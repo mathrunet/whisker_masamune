@@ -10,6 +10,7 @@ mod redact;
 mod settings;
 mod transport;
 mod types;
+mod visibility;
 mod voice;
 
 pub use adapter::AiDebuggerMasamuneAdapter;
@@ -28,6 +29,7 @@ pub use types::{
     AiDebugCameraPicture, AiDebugContextProvider, AiDebugContextSnapshot, AiDebugModel,
     AiDebugPermissionMode, AiDebugPurchase, AiDebugPurchaseProduct,
 };
+pub use visibility::{hide_for_launch, is_hidden_for_launch};
 pub use voice::protocol::{
     AiDebugSpeechClientConfig, AiDebugSpeechProvider, AiDebugSpeechToken, AiDebugTranscriptionMode,
     VOICE_INPUT_LABEL, insert_transcript,

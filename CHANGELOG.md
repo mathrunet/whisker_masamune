@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.19
+
+- **NEW** `masamune-whisker-ai-debugger`: the Settings dialog has a `この起動中は非表示` button (`ai_debugger_hide`) that hides the floating button, the panel, notifications and the preview until the app restarts, so store screenshots and screen recordings can be taken from dev builds. Incident detection and automatic sessions keep running. The flag is kept only in memory and never saved; `hide_for_launch()` and `is_hidden_for_launch()` expose it to apps.
+
 ## 0.14.18
 
 - **FIX** `masamune-whisker-messaging-firebase`: tapping a push notification now reaches the app. iOS installs a `UNUserNotificationCenterDelegate` that forwards taps as `messageOpened` (a cold-start tap is returned by `getInitialMessage()` or, if it arrives later, delivered once `messageOpened` is observed), and Android reads the launch intent for `getInitialMessage()` and emits `messageOpened` from `onNewIntent`. Before this, `latest_opened_message()` never changed and apps could not open the screen a notification pointed to.
