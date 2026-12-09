@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.20
+
+- **FIX** Android: Google Play Console no longer reports `androidx.fragment:fragment:1.1.0` as an outdated SDK. Play Services (`play-services-basement` / `play-services-base`) still declares fragment 1.1.0, so every module that pulls Play Services or the Firebase BoM (`activity`, `admob`, `apple-sign-in`, `firebase-ai`, `firebase-app-check`, `firebase-firestore-db`, `firebase-remote-config`, `google-maps`, `google-sign-in`, `messaging-firebase`) now adds a dependency constraint that raises it to 1.8.9. No direct dependency is added.
+
 ## 0.14.19
 
 - **NEW** `masamune-whisker-ai-debugger`: the Settings dialog has a `この起動中は非表示` button (`ai_debugger_hide`) that hides the floating button, the panel, notifications and the preview until the app restarts, so store screenshots and screen recordings can be taken from dev builds. Incident detection and automatic sessions keep running. The flag is kept only in memory and never saved; `hide_for_launch()` and `is_hidden_for_launch()` expose it to apps.
