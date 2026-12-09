@@ -37,6 +37,14 @@ ksp {
 }
 
 dependencies {
+    // Play Services (basement/base) still declares androidx.fragment:fragment:1.1.0,
+    // which Google Play Console flags as an outdated SDK. Raise the floor so the
+    // resolved version is a reviewed release without adding a direct dependency.
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.9") {
+            because("play-services-basement pins fragment 1.1.0; Google Play requires 1.2.1+")
+        }
+    }
     implementation("rs.whisker:whisker-module-android:0.1.21")
     ksp("rs.whisker:ksp:0.1.21")
     implementation("com.google.android.gms:play-services-ads:23.6.0")
