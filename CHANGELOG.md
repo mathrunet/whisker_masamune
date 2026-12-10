@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.22
+
+- **NEW** `masamune-whisker-manga-reader`: pinch zoom and pan of the page. Two fingers enlarge the page up to `max_zoom` (3x by default; 1 or less turns it off) around their midpoint. On an enlarged page one finger pans instead of swiping and the page always covers the reader; a pinch or pan never counts as a tap, a pinch released below 1.05x returns to the fitted page, and every page change starts fitted. The math is exposed as `Zoom` (`pinch` / `pan` / `settled`) and `span`.
+
 ## 0.14.21
 
 - **FIX** `masamune-whisker-manga-reader`: balloons now appear together with their page image. They used to be drawn as soon as the page changed, before the image finished loading, so the dialogue showed over an empty page first. The balloons of the shown page wait for its image `load` event and fade in over 200 ms, matching the image cross-fade. If the image fails to load, the balloons stay hidden.
