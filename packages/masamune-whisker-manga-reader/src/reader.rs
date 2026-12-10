@@ -27,6 +27,14 @@ pub const DEFAULT_PAGE_ASPECT: f32 = 2.0 / 3.0;
 pub const DEFAULT_TRANSITION_MS: u32 = 240;
 /// Share of the container width the slide moves the incoming page by.
 const SLIDE_DISTANCE: f32 = 0.25;
+/// Fade-in of the balloons once their page image is drawn, matching the image cross-fade.
+const BALLOON_FADE_MS: u32 = 200;
+
+/// Whether the balloons of the page at `src` may be drawn: only once that image has loaded,
+/// so the dialogue never shows over an empty page.
+fn balloons_ready(src: &str, loaded: Option<&str>) -> bool {
+    !src.is_empty() && loaded == Some(src)
+}
 
 /// A balloon of the shown page, laid out for drawing.
 #[derive(Clone, PartialEq)]
@@ -478,7 +486,32 @@ pub fn manga_reader(
     };
 
     let src = computed(move || page.get().map(|p| p.url).unwrap_or_default());
+    // URL of the last page image that finished loading. The balloons wait for it so they
+    // appear together with the image instead of before it.
+    let loaded_src = signal(None::<String>);
+    let balloon_fade = AnimationController::new(AnimConfig::ease_out(BALLOON_FADE_MS));
+    balloon_fade.set_value(0.0);
+    let balloon_value = balloon_fade.value();
+    let ready = computed(move || {
+        let src = src.get();
+        loaded_src.with(|l| balloons_ready(&src, l.as_deref()))
+    });
+    {
+        let balloon_fade = balloon_fade.clone();
+        effect(move || {
+            if ready.get() {
+                balloon_fade.animate_to(1.0);
+            } else {
+                balloon_fade.set_value(0.0);
+            }
+        });
+    }
     let on_load = move |event: ImageEvent| {
+        // The host drops the request of a replaced `src`, so this load is the shown page.
+        let shown = src.get_untracked();
+        if loaded_src.with_untracked(|l| l.as_deref() != Some(shown.as_str())) {
+            loaded_src.set(Some(shown));
+        }
         let (w, h) = (event.detail.width as f32, event.detail.height as f32);
         if w > 0.0
             && h > 0.0
@@ -582,10 +615,16 @@ pub fn manga_reader(
         })
     });
 
+    let balloon_layer_style = computed(move || {
+        fill()
+            .opacity(balloon_value.get())
+            .merge(css!(pointer_events: PointerEvents::None))
+    });
+
     let prefix = balloon_identifier_prefix.clone();
     let family = font_family.clone();
-    // The controller lives as long as the reader.
-    let _keep = StoredValue::new(slide);
+    // The controllers live as long as the reader.
+    let _keep = StoredValue::new((slide, balloon_fade));
 
     let element = render! {
         View(
@@ -604,8 +643,9 @@ pub fn manga_reader(
                         on_error: on_error,
                     )
                 }
+                View(style: balloon_layer_style) {
                 ForEach(
-                    each: move || items.get(),
+                    each: move || if ready.get() { items.get() } else { Vec::new() },
                     key: |item: &BalloonItem| item.key.clone(),
                     children: move |item: ReadSignal<BalloonItem>| {
                         let item = item.get_untracked();
@@ -628,6 +668,7 @@ pub fn manga_reader(
                         }
                     },
                 )
+                }
             }
             View(style: left_style, accessibility: left_a11y, on_tap: tap_left)
             View(style: center_style, accessibility: Accessibility::new().hidden(true), on_tap: tap_center)
@@ -645,4 +686,17 @@ pub fn manga_reader(
         }),
     );
     element
+}
+
+#[cfg(test)]
+mod tests {
+    use super::balloons_ready;
+
+    #[test]
+    fn balloons_wait_for_their_page_image() {
+        assert!(!balloons_ready("p1.png", None));
+        assert!(!balloons_ready("p2.png", Some("p1.png")));
+        assert!(balloons_ready("p2.png", Some("p2.png")));
+        assert!(!balloons_ready("", Some("")));
+    }
 }
