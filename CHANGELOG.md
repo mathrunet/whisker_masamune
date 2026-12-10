@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.21
+
+- **FIX** `masamune-whisker-manga-reader`: balloons now appear together with their page image. They used to be drawn as soon as the page changed, before the image finished loading, so the dialogue showed over an empty page first. The balloons of the shown page wait for its image `load` event and fade in over 200 ms, matching the image cross-fade. If the image fails to load, the balloons stay hidden.
+
 ## 0.14.20
 
 - **FIX** Android: Google Play Console no longer reports `androidx.fragment:fragment:1.1.0` as an outdated SDK. Play Services (`play-services-basement` / `play-services-base`) still declares fragment 1.1.0, so every module that pulls Play Services or the Firebase BoM (`activity`, `admob`, `apple-sign-in`, `firebase-ai`, `firebase-app-check`, `firebase-firestore-db`, `firebase-remote-config`, `google-maps`, `google-sign-in`, `messaging-firebase`) now adds a dependency constraint that raises it to 1.8.9. No direct dependency is added.
