@@ -16,6 +16,10 @@ dialogue of the reader's language into them, so one set of pages serves every la
   (`ReadingDirection::Rtl`) advance with the left edge and a swipe to the right, left-bound books
   (`Ltr`) with the right edge and a swipe to the left. A short slide (240 ms) shows the new page.
   Tapping the middle calls `on_tap_center`; moving on from the last page calls `on_complete`.
+- **Pinch zoom**: two fingers enlarge the page up to `max_zoom` (3x; 1 turns it off) around
+  their midpoint. On an enlarged page one finger pans (the page always covers the reader) instead
+  of swiping, a pinch or pan never counts as a tap, a pinch released below 1.05x returns to the
+  fitted page, and every page change starts fitted.
 - **Prefetch**: the next `prefetch` (2) pages are warmed with `whisker_image::prefetch`.
 - **Accessibility**: the page is an image labelled by `a11y_page_label` ("Page 3 of 8");
   balloons are text elements labelled with their dialogue (speaker as hint) in reading order.
@@ -85,6 +89,7 @@ The rules are plain functions with unit tests and can be used by tools that chec
 | `vertical_form(c)`, `to_vertical(text)`, `vertical_columns(text, per_column)` | Vertical forms and column breaking |
 | `contain_rect(width, height, aspect)`, `place(rect, image)` | Displayed image and balloon rectangles |
 | `zone_at`, `zone_action`, `swipe_action`, `step` | Tap zones, swipes and page stepping by binding |
+| `Zoom::pinch`, `Zoom::pan`, `Zoom::settled`, `span` | Pinch zoom and pan of the page |
 
 The fit uses fixed advances (full-width 1.0 em, Latin 0.55 em, line or column pitch 1.2 em),
 so it is deterministic but approximate for proportional fonts.

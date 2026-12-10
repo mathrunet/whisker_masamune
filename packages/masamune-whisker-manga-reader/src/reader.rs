@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use whisker::css::data_type_ext::PositionKeyword;
 use whisker::css::{
-    LineHeight, Overflow, PointerEvents, PositionKind, TextAlign, Transform, TransformFn,
+    LineHeight, Overflow, PointerEvents, Position, PositionKind, TextAlign, Transform, TransformFn,
 };
 use whisker::event::TouchEvent;
 use whisker::prelude::*;
@@ -20,6 +21,7 @@ use crate::nav::{
     swipe_action, zone_action,
 };
 use crate::vertical::to_vertical;
+use crate::zoom::{DEFAULT_MAX_ZOOM, PAN_SLOP, Zoom, span};
 
 /// Default page aspect ratio (width / height) used until the image reports its size.
 pub const DEFAULT_PAGE_ASPECT: f32 = 2.0 / 3.0;
@@ -280,6 +282,9 @@ pub fn manga_reader(
     /// Page width / height used until the image reports its size.
     #[prop(default = DEFAULT_PAGE_ASPECT)]
     page_aspect: f32,
+    /// Largest pinch zoom of the page; 1 or less turns pinch zoom off.
+    #[prop(default = DEFAULT_MAX_ZOOM)]
+    max_zoom: f32,
     /// Width share of each side tap zone.
     #[prop(default = 0.15)]
     edge_zone: f32,
@@ -549,22 +554,129 @@ pub fn manga_reader(
             .transform(Transform::new().push(TransformFn::TranslateX(px(offset).into())))
     });
 
+    // Pinch zoom and pan. Touch points arrive in surface coordinates; `origin` is the reader's
+    // top-left corner in those coordinates.
+    let zoomable = max_zoom > 1.0;
+    let zoom = signal(Zoom::IDENTITY);
+    let origin = signal((0.0_f32, 0.0_f32));
+    // (zoom, midpoint, finger distance) when the current pinch started.
+    let pinch = signal(None::<(Zoom, (f32, f32), f32)>);
+    // (zoom, finger point) when the current one-finger pan started.
+    let pan = signal(None::<(Zoom, (f32, f32))>);
+    // Set once the current touch zoomed or panned, so it neither taps nor swipes.
+    let gestured = signal(false);
+    // A new page starts fitted.
+    effect(move || {
+        let _ = current.get();
+        if zoom.get_untracked() != Zoom::IDENTITY {
+            zoom.set(Zoom::IDENTITY);
+        }
+    });
+    let local = move |touch: &whisker::event::Touch| {
+        let (ox, oy) = origin.get_untracked();
+        (touch.page_x as f32 - ox, touch.page_y as f32 - oy)
+    };
+    let start_pinch = move |a: (f32, f32), b: (f32, f32)| {
+        let (distance, mid) = span(a, b);
+        pinch.set(Some((zoom.get_untracked(), mid, distance)));
+        pan.set(None);
+    };
+
     // Swipe tracking on the root; taps on the zones still fire for short touches.
     let touch_start = signal(None::<(f64, f64)>);
     let on_touchstart = move |event: TouchEvent| {
-        touch_start.set(Some((event.detail.x, event.detail.y)));
         if let Some(s) = event.size {
             let next = (s.width as f32, s.height as f32);
             if next.0 > 0.0 && size.get_untracked() != next {
                 size.set(next);
             }
         }
+        if let Some(offset) = event.offset {
+            origin.set((
+                (event.detail.x - offset.x) as f32,
+                (event.detail.y - offset.y) as f32,
+            ));
+        }
+        if zoomable && event.touches.len() >= 2 {
+            // A second finger: the touch becomes a pinch.
+            touch_start.set(None);
+            gestured.set(true);
+            start_pinch(local(&event.touches[0]), local(&event.touches[1]));
+            return;
+        }
+        gestured.set(false);
+        pinch.set(None);
+        if zoom.get_untracked().is_zoomed() {
+            // On an enlarged page one finger pans instead of swiping.
+            touch_start.set(None);
+            let point = event.touches.first().map(local).unwrap_or_else(|| {
+                let (ox, oy) = origin.get_untracked();
+                (event.detail.x as f32 - ox, event.detail.y as f32 - oy)
+            });
+            pan.set(Some((zoom.get_untracked(), point)));
+        } else {
+            pan.set(None);
+            touch_start.set(Some((event.detail.x, event.detail.y)));
+        }
+    };
+    let on_touchmove = move |event: TouchEvent| {
+        if !zoomable {
+            return;
+        }
+        if event.touches.len() >= 2 {
+            let (a, b) = (local(&event.touches[0]), local(&event.touches[1]));
+            let Some((from, mid0, distance0)) = pinch.get_untracked() else {
+                touch_start.set(None);
+                gestured.set(true);
+                start_pinch(a, b);
+                return;
+            };
+            let (distance, mid) = span(a, b);
+            zoom.set(from.pinch(
+                mid0,
+                distance0,
+                mid,
+                distance,
+                size.get_untracked(),
+                max_zoom,
+            ));
+        } else if let (Some((from, start)), Some(touch)) =
+            (pan.get_untracked(), event.touches.first())
+        {
+            let point = local(touch);
+            let (dx, dy) = (point.0 - start.0, point.1 - start.1);
+            if !gestured.get_untracked() && dx.hypot(dy) < PAN_SLOP {
+                return;
+            }
+            gestured.set(true);
+            zoom.set(from.pan(dx, dy, size.get_untracked(), max_zoom));
+        }
     };
     let on_touchend = {
         let navigate = Rc::clone(&navigate);
         move |event: TouchEvent| {
+            if pinch.get_untracked().is_some() {
+                pinch.set(None);
+                // One finger left on an enlarged page keeps panning from where it is.
+                match event.touches.first() {
+                    Some(touch) if zoom.get_untracked().is_zoomed() => {
+                        pan.set(Some((zoom.get_untracked(), local(touch))));
+                    }
+                    _ => pan.set(None),
+                }
+            }
+            if event.touches.is_empty() {
+                pan.set(None);
+                let settled = zoom.get_untracked().settled();
+                if settled != zoom.get_untracked() {
+                    zoom.set(settled);
+                }
+            }
             if let Some((x, y)) = touch_start.get_untracked() {
                 touch_start.set(None);
+                if gestured.get_untracked() {
+                    return;
+                }
                 let (dx, dy) = ((event.detail.x - x) as f32, (event.detail.y - y) as f32);
                 if let Some(action) = swipe_action(dx, dy, direction) {
                     navigate(action);
@@ -572,11 +684,24 @@ pub fn manga_reader(
             }
         }
     };
-    let on_touchcancel = move |_: TouchEvent| touch_start.set(None);
+    let on_touchcancel = move |_: TouchEvent| {
+        touch_start.set(None);
+        pinch.set(None);
+        pan.set(None);
+        let settled = zoom.get_untracked().settled();
+        if settled != zoom.get_untracked() {
+            zoom.set(settled);
+        }
+    };
 
     let zone_tap = |zone: Zone| {
         let navigate = Rc::clone(&navigate);
-        move |_: TouchEvent| navigate(zone_action(zone, direction))
+        move |_: TouchEvent| {
+            // The end of a pinch or pan is not a tap.
+            if !gestured.get_untracked() {
+                navigate(zone_action(zone, direction));
+            }
+        }
     };
     let (tap_left, tap_center, tap_right) = (
         zone_tap(Zone::Left),
@@ -615,6 +740,17 @@ pub fn manga_reader(
         })
     });
 
+    let zoom_style = computed(move || {
+        let z = zoom.get();
+        fill()
+            .transform_origin(Position::Keyword(PositionKeyword::Center))
+            .transform(
+                Transform::new()
+                    .push(TransformFn::Translate(px(z.x).into(), px(z.y).into()))
+                    .push(TransformFn::Scale(z.scale.into(), z.scale.into())),
+            )
+    });
+
     let balloon_layer_style = computed(move || {
         fill()
             .opacity(balloon_value.get())
@@ -630,9 +766,11 @@ pub fn manga_reader(
         View(
             style: root_style,
             on_touchstart: on_touchstart,
+            on_touchmove: on_touchmove,
             on_touchend: on_touchend,
             on_touchcancel: on_touchcancel,
         ) {
+            View(style: zoom_style) {
             View(style: stage_style) {
                 View(style: image_style, accessibility: page_accessibility) {
                     Image(
@@ -669,6 +807,7 @@ pub fn manga_reader(
                     },
                 )
                 }
+            }
             }
             View(style: left_style, accessibility: left_a11y, on_tap: tap_left)
             View(style: center_style, accessibility: Accessibility::new().hidden(true), on_tap: tap_center)
