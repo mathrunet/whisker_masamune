@@ -4,8 +4,8 @@
 //! it down and unmounts it after the animation. Reversing midway continues from the current
 //! position.
 //!
-//! Inside a [`ModalLayer`] (provided by `TabController`) the sheet is drawn by the layer's
-//! [`ModalLayerHost`], so it covers the bottom navigation bar.
+//! Inside a [`ModalLayer`] (provided at the app root or by `TabController`) the sheet is drawn
+//! by the layer's [`ModalLayerHost`], so it covers app bars and bottom navigation bars.
 
 use std::rc::Rc;
 
@@ -18,6 +18,7 @@ use whisker::css::{
 };
 use whisker::event::{ScrollEvent, TouchEvent};
 use whisker::prelude::*;
+use whisker_keyboard::keyboard_height;
 use whisker_safe_area::safe_area_insets;
 
 use crate::style::{column, fill};
@@ -210,6 +211,10 @@ pub fn modal_bottom_sheet(
     /// `0.0` (the default) disables the blur.
     #[prop(default = 0.0)]
     backdrop_blur: f32,
+    /// Lifts the sheet content above the software keyboard while it is open (same name as
+    /// Flutter and [`Scaffold`](super::scaffold::Scaffold)).
+    #[prop(default = true)]
+    resize_to_avoid_bottom_inset: bool,
     children: Children,
 ) -> Element {
     let children = children.clone();
@@ -229,6 +234,7 @@ pub fn modal_bottom_sheet(
                 color: color,
                 top_corner_radius: top_corner_radius,
                 backdrop_blur: backdrop_blur,
+                resize_to_avoid_bottom_inset: resize_to_avoid_bottom_inset,
                 content: children.clone(),
             )
         }
@@ -298,6 +304,7 @@ fn sheet_state(
     color: Color,
     top_corner_radius: f32,
     backdrop_blur: f32,
+    resize_to_avoid_bottom_inset: bool,
     content: Children,
 ) -> Element {
     // Keep the sheet mounted until the exit animation finishes.
@@ -402,6 +409,7 @@ fn sheet_state(
                 color: color,
                 top_corner_radius: top_corner_radius,
                 backdrop_blur: backdrop_blur,
+                resize_to_avoid_bottom_inset: resize_to_avoid_bottom_inset,
                 content: children.clone(),
             )
         }
@@ -425,9 +433,11 @@ fn sheet_frame(
     color: Color,
     top_corner_radius: f32,
     backdrop_blur: f32,
+    resize_to_avoid_bottom_inset: bool,
     content: Children,
 ) -> Element {
     let insets = safe_area_insets();
+    let keyboard = keyboard_height();
     let sheet_ref = ElementRef::new();
     // Wait until the initial off-screen mount frame has been applied before starting the enter
     // animation. Otherwise the mount/layout/rasterization cost eats the beginning of the steep
@@ -451,11 +461,16 @@ fn sheet_frame(
         });
     }
     let sheet_style = computed(move || {
+        let bottom_inset = sheet_bottom_inset(
+            insets.get().bottom as f32,
+            keyboard.get() as f32,
+            resize_to_avoid_bottom_inset,
+        );
         sheet_surface_style(color, backdrop_blur, top_corner_radius)
             .padding_top(px(12))
             .padding_left(px(horizontal_padding + insets.get().leading as f32))
             .padding_right(px(horizontal_padding + insets.get().trailing as f32))
-            .padding_bottom(px(bottom_padding + insets.get().bottom as f32))
+            .padding_bottom(px(bottom_padding + bottom_inset))
             .transform(Transform::new().push(TransformFn::TranslateY(
                 percent((1.0 - progress.get()) * 100.0).into(),
             )))
@@ -567,6 +582,20 @@ fn sheet_frame(
     }
 }
 
+/// Bottom inset added under the sheet content: the keyboard height while open (which already
+/// includes the system navigation bar), otherwise the bottom safe area.
+fn sheet_bottom_inset(
+    safe_area_bottom: f32,
+    keyboard: f32,
+    resize_to_avoid_bottom_inset: bool,
+) -> f32 {
+    if resize_to_avoid_bottom_inset && keyboard > 0.0 {
+        keyboard
+    } else {
+        safe_area_bottom
+    }
+}
+
 /// Full-screen scrim that keeps a constant black paint and fades via compositor opacity.
 fn scrim_surface_style(barrier_opacity: f32, progress: f32) -> Css {
     fill()
@@ -665,5 +694,12 @@ mod tests {
         assert!(start.contains("opacity: 0"), "{start}");
         assert!(mid.contains("opacity: 0.27"), "{mid}");
         assert!(end.contains("opacity: 0.54"), "{end}");
+    }
+
+    #[test]
+    fn sheet_bottom_inset_uses_keyboard_when_open_and_enabled() {
+        assert_eq!(sheet_bottom_inset(34.0, 0.0, true), 34.0);
+        assert_eq!(sheet_bottom_inset(34.0, 310.0, true), 310.0);
+        assert_eq!(sheet_bottom_inset(34.0, 310.0, false), 34.0);
     }
 }

@@ -33,14 +33,49 @@ color, and the bottom one is painted with `bottom_navigation_bar_color` (default
 The body is padded by the side safe areas (landscape notches and cutouts); pass
 `safe_area_horizontal: false` to draw it edge to edge and pad the content yourself with
 `use_scaffold_insets` or `SafeArea`.
-To show a page as a sheet that rises with the keyboard, put it in `bottom_sheet` and round it
-with `bottom_sheet_radius`; the sheet shrinks once the body is gone, so wrap long content in a
-`ScrollView`.
+`bottom_sheet` is for persistent bottom bars attached to the page (input bars, sticky footers) that
+rise with the keyboard; round it with `bottom_sheet_radius`. For modal bottom sheets (menus,
+account registration, pickers) that slide up over the calling page, use `ModalBottomSheet` below.
 
 ```rust
 render! {
     Scaffold(app_bar: move || render! { AppBar(title: "Settings", back: true) {} }) {
         // body
+    }
+}
+```
+
+## Modal bottom sheets
+
+`ModalBottomSheet` is Flutter's `showModalBottomSheet`: setting `open` to `true` slides the sheet
+up from the bottom over a dimmed scrim while keeping the calling page visible behind it. Dragging
+down or tapping the scrim closes it with an exit animation, and `resize_to_avoid_bottom_inset`
+(true by default) lifts form sheets above the software keyboard.
+
+Provide a root `ModalLayer` with `provide_modal_layer()` and render `ModalLayerHost` inside
+`AppRoot` (before `OverlayHost`) so sheets opened from any page cover the whole screen including
+`AppBar` and `BottomNavigationBar`. Inside a `TabController`, tabs provide their own `ModalLayer`
+and close open sheets when switching tabs.
+
+```rust
+// Root
+let modal_layer = provide_modal_layer();
+render! {
+    AppRoot {
+        Router(routes: routes()) { Outlet {} }
+        ModalLayerHost(layer: modal_layer)
+        OverlayHost(overlay: app.overlay)
+    }
+}
+
+// Page
+let show_account = signal(false);
+render! {
+    Scaffold {
+        FilledButton(label: "Sign up", on_tap: move |()| show_account.set(true))
+        ModalBottomSheet(open: show_account) {
+            // sheet content
+        }
     }
 }
 ```

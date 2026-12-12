@@ -24,7 +24,7 @@ use masamune_whisker_appearance::{AppRoot, palette};
 use masamune_whisker_functions::Functions;
 use masamune_whisker_localize::{follow_system, init_locale, system_languages};
 use masamune_whisker_logger::{ConsoleLoggerAdapter, LoggerConfig};
-use masamune_whisker_ui::{Overlay, OverlayHost};
+use masamune_whisker_ui::{ModalLayerHost, Overlay, OverlayHost, provide_modal_layer};
 use whisker::css::{Display, FlexDirection};
 use whisker::prelude::*;
 use whisker_router::{Outlet, Router};
@@ -88,6 +88,7 @@ fn root() -> Element {
         overlay: Overlay::new(),
         functions: StoredValue::new(backend::functions()),
     };
+    let modal_layer = provide_modal_layer();
     provide_context(app);
     render! {
         View(style: css!(
@@ -100,6 +101,7 @@ fn root() -> Element {
                 Router(routes: router::routes()) {
                     Outlet {}
                 }
+                ModalLayerHost(layer: modal_layer)
                 OverlayHost(overlay: app.overlay)
             }
         }
