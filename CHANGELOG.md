@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.23
+
+- **FIX** `masamune-whisker-ui`: correct bottom sheet behavior.
+
 ## 0.14.22
 
 - **NEW** `masamune-whisker-manga-reader`: pinch zoom and pan of the page. Two fingers enlarge the page up to `max_zoom` (3x by default; 1 or less turns it off) around their midpoint. On an enlarged page one finger pans instead of swiping and the page always covers the reader; a pinch or pan never counts as a tap, a pinch released below 1.05x returns to the fitted page, and every page change starts fitted. The math is exposed as `Zoom` (`pinch` / `pan` / `settled`) and `span`.
