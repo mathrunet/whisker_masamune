@@ -9,6 +9,10 @@
 //! Before deleting an account, [`reauthenticate`] signs the current user in to Apple again and
 //! returns the Apple token Firebase Auth revokes with `accounts:revokeToken` (Apple requires the
 //! revocation, and Firebase does not keep the user's Apple tokens).
+//!
+//! Android opens the provider page in a browser. When no browser is installed or enabled, `sign_in`,
+//! `link` and `reauthenticate` reject with `no-browser` ([`is_no_browser`]) without starting Firebase's
+//! web flow, which would otherwise crash the app with `ActivityNotFoundException`. iOS never raises it.
 
 pub mod cng;
 
@@ -69,6 +73,12 @@ pub fn is_cancelled(error: &NativeError) -> bool {
     error.0 == "cancelled"
 }
 
+/// Whether the screen could not open because the device has no enabled browser (Android only).
+/// Ask the user to enable a browser such as Chrome and try again.
+pub fn is_no_browser(error: &NativeError) -> bool {
+    error.0 == "no-browser"
+}
+
 /// Whether linking failed because the account is already registered to another user.
 pub fn is_already_registered(error: &NativeError) -> bool {
     error.0 == "already-registered"
@@ -107,4 +117,16 @@ pub async fn reauthenticate() -> NativeResult<AppleReauthResult> {
     module()
         .call_async("reauthenticate", &json!({ "scopes": adapter::scopes() }))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_browser_is_detected() {
+        assert!(is_no_browser(&NativeError("no-browser".into())));
+        assert!(!is_no_browser(&NativeError("cancelled".into())));
+        assert!(!is_cancelled(&NativeError("no-browser".into())));
+    }
 }

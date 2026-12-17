@@ -4,6 +4,8 @@
 package net.mathru.whisker.apple_sign_in
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
@@ -28,8 +30,16 @@ class AppleSignInModule : Module() {
                 return@AsyncFunction
             }
             val auth = FirebaseAuth.getInstance()
-            val task = auth.pendingAuthResult ?: auth.startActivityForSignInWithProvider(activity, provider(Bridge.args(args)))
-            complete(task, promise)
+            val pending = auth.pendingAuthResult
+            if (pending != null) {
+                complete(pending, promise)
+                return@AsyncFunction
+            }
+            if (!hasBrowser(activity)) {
+                Bridge.reject(promise, "no-browser")
+                return@AsyncFunction
+            }
+            complete(auth.startActivityForSignInWithProvider(activity, provider(Bridge.args(args))), promise)
         }
 
         // link({ scopes? }) -> { uid, isNewUser } — links Apple to the current user.
@@ -39,6 +49,10 @@ class AppleSignInModule : Module() {
             val user = FirebaseAuth.getInstance().currentUser
             if (activity == null || user == null) {
                 Bridge.reject(promise, if (activity == null) "no activity" else "no user")
+                return@AsyncFunction
+            }
+            if (!hasBrowser(activity)) {
+                Bridge.reject(promise, "no-browser")
                 return@AsyncFunction
             }
             complete(user.startActivityForLinkWithProvider(activity, provider(Bridge.args(args))), promise)
@@ -52,6 +66,10 @@ class AppleSignInModule : Module() {
             val user = FirebaseAuth.getInstance().currentUser
             if (activity == null || user == null) {
                 Bridge.reject(promise, if (activity == null) "no activity" else "no user")
+                return@AsyncFunction
+            }
+            if (!hasBrowser(activity)) {
+                Bridge.reject(promise, "no-browser")
                 return@AsyncFunction
             }
             user.startActivityForReauthenticateWithProvider(activity, provider(Bridge.args(args)))
@@ -74,6 +92,12 @@ class AppleSignInModule : Module() {
                 }
         }
     }
+
+    // Firebase's web flow opens the provider page in a browser (Custom Tabs or the default browser).
+    // GenericIdpActivity crashes the process with ActivityNotFoundException when no browser is installed
+    // or enabled, so check first and reject with "no-browser" instead.
+    private fun hasBrowser(activity: Activity): Boolean =
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://")).resolveActivity(activity.packageManager) != null
 
     private fun provider(args: org.json.JSONObject): OAuthProvider {
         val scopesJson = args.optJSONArray("scopes")

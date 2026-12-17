@@ -6,6 +6,10 @@
 //! the [`cng::MasamuneGoogleSignIn`] plugin must register its `REVERSED_CLIENT_ID` URL scheme. The
 //! account picker is the SDK's own (Android passes `prompt=select_account`), and the error raised when
 //! no view controller can present the screen is still `no activity`.
+//!
+//! Android opens the provider page in a browser. When no browser is installed or enabled, `sign_in`,
+//! `link` and `reauthenticate` reject with `no-browser` ([`is_no_browser`]) without starting Firebase's
+//! web flow, which would otherwise crash the app with `ActivityNotFoundException`. iOS never raises it.
 
 pub mod cng;
 
@@ -33,6 +37,12 @@ pub struct GoogleSignInResult {
 /// Whether the user closed the screen.
 pub fn is_cancelled(error: &NativeError) -> bool {
     error.0 == "cancelled"
+}
+
+/// Whether the screen could not open because the device has no enabled browser (Android only).
+/// Ask the user to enable a browser such as Chrome and try again.
+pub fn is_no_browser(error: &NativeError) -> bool {
+    error.0 == "no-browser"
 }
 
 /// Whether linking failed because the account is already registered to another user.
@@ -67,4 +77,16 @@ pub async fn reauthenticate() -> NativeResult<GoogleSignInResult> {
     module()
         .call_async("reauthenticate", &json!({ "scopes": adapter::scopes() }))
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_browser_is_detected() {
+        assert!(is_no_browser(&NativeError("no-browser".into())));
+        assert!(!is_no_browser(&NativeError("cancelled".into())));
+        assert!(!is_cancelled(&NativeError("no-browser".into())));
+    }
 }
