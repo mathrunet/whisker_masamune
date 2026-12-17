@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.24
+
+- **FIX** `masamune-whisker-apple-sign-in` / `masamune-whisker-google-sign-in`: Android no longer crashes when the device has no enabled browser. Firebase Auth's web flow (`GenericIdpActivity`) threw `ActivityNotFoundException` and killed the process when no app could open the provider page. `sign_in`, `link` and `reauthenticate` now check for a browser first and reject with `no-browser` (`is_no_browser`) without starting the flow; a pending sign-in result is still used as before. Each module declares a `<queries>` entry for `https` VIEW intents so the check works on Android 11+.
+
 ## 0.14.23
 
 - **FIX** `masamune-whisker-ui`: correct bottom sheet behavior.
