@@ -18,7 +18,6 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import org.json.JSONObject
 
 class LocationForegroundService : Service() {
@@ -29,10 +28,15 @@ class LocationForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val config = settings ?: JSONObject()
         val reuseId = if (config.isNull("reuseNotificationId")) null else config.optInt("reuseNotificationId")
-        val existing = reuseId?.let { id ->
-            getSystemService(NotificationManager::class.java)?.activeNotifications?.firstOrNull { it.id == id }
-        }
         try {
+            val existing = try {
+                reuseId?.let { id ->
+                    getSystemService(NotificationManager::class.java)?.activeNotifications?.firstOrNull { it.id == id }
+                }
+            } catch (_: RuntimeException) {
+                // If the existing media notification cannot be read, promote with our own.
+                null
+            }
             if (existing != null) {
                 reused = true
                 startInForeground(existing.id, existing.notification)
@@ -40,11 +44,21 @@ class LocationForegroundService : Service() {
                 reused = false
                 startInForeground(OWN_NOTIFICATION_ID, ownNotification(config))
             }
+            // Even if the last watcher stopped while the service was being created, fulfill
+            // Android's foreground-start obligation before stopping the service.
+            if (!foregroundStart.completeStart(true)) {
+                settings = null
+                stopSelf(startId)
+            }
         } catch (error: RuntimeException) {
             // ForegroundServiceStartNotAllowedException / SecurityException (missing permission).
             Log.w(TAG, "cannot start the location service: ${error.javaClass.simpleName}")
-            onFailure?.invoke("the location service cannot start: ${error.javaClass.simpleName}")
-            stopSelf()
+            foregroundStart.completeStart(false)
+            val failure = onFailure
+            onFailure = null
+            settings = null
+            stopSelf(startId)
+            failure?.invoke("the location service cannot start: ${error.javaClass.simpleName}")
         }
         return START_NOT_STICKY
     }
@@ -109,23 +123,37 @@ class LocationForegroundService : Service() {
 
         private var settings: JSONObject? = null
         private var onFailure: ((String) -> Unit)? = null
+        private val foregroundStart = ForegroundStart()
 
-        /** Starts (or updates) the service. Returns false when Android refuses to start it. */
+        /** Starts (or updates) the service on the main thread. Returns false when Android refuses to start it. */
         fun start(context: Context, notification: JSONObject, failure: (String) -> Unit): Boolean {
             settings = notification
             onFailure = failure
+            if (!foregroundStart.requestStart()) return true
             return try {
-                ContextCompat.startForegroundService(context, Intent(context, LocationForegroundService::class.java))
+                val intent = Intent(context, LocationForegroundService::class.java)
+                val component = if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                if (component == null) throw IllegalStateException("location service not found")
                 true
-            } catch (error: IllegalStateException) {
+            } catch (error: RuntimeException) {
                 Log.w(TAG, "cannot start the location service: ${error.javaClass.simpleName}")
+                foregroundStart.completeStart(false)
+                settings = null
+                onFailure = null
                 false
             }
         }
 
         fun stop(context: Context) {
             onFailure = null
-            context.stopService(Intent(context, LocationForegroundService::class.java))
+            if (foregroundStart.requestStop()) {
+                settings = null
+                context.stopService(Intent(context, LocationForegroundService::class.java))
+            }
         }
     }
 }

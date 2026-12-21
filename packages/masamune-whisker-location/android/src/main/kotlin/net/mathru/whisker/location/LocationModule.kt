@@ -42,6 +42,7 @@ class LocationModule : Module() {
     private val main = Handler(Looper.getMainLooper())
     private val requestCounter = AtomicInteger(0)
     private var listener: LocationListener? = null
+    private var streamGeneration = 0L
 
     override fun definition() = ModuleDefinition {
         Name("Location")
@@ -265,8 +266,11 @@ class LocationModule : Module() {
         val provider = provider(context, json.optString("accuracy", "high"))
             ?: return fail("serviceDisabled", "location services are disabled")
         if (json.optBoolean("background")) {
+            val generation = streamGeneration
             val started = LocationForegroundService.start(context, json.optJSONObject("androidNotification") ?: JSONObject()) { error ->
                 main.post {
+                    // A new watcher may have replaced this stream before the failure was delivered.
+                    if (streamGeneration != generation) return@post
                     stopUpdates()
                     fail("backgroundUnavailable", error)
                 }
@@ -309,10 +313,19 @@ class LocationModule : Module() {
     }
 
     private fun stopUpdates() {
+        streamGeneration += 1
         val context = context()
-        listener?.let { current -> context?.let { manager(it).removeUpdates(current) } }
+        val current = listener
         listener = null
-        context?.let { LocationForegroundService.stop(it) }
+        if (context != null) {
+            try {
+                current?.let { manager(context).removeUpdates(it) }
+            } catch (_: SecurityException) {
+                // The location permission may have been revoked since registering the listener.
+            } finally {
+                LocationForegroundService.stop(context)
+            }
+        }
     }
 
     private fun fail(code: String, message: String) {
