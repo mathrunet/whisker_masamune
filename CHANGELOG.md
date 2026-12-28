@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.26
+
+- **NEW** `masamune-whisker-webview`: `navigation_origins` (component prop and adapter default) lists extra origins the view may navigate to without trusting them, such as a sign-in page the app redirects through. Their pages get neither the native bridge nor camera / microphone access. It has no effect while `allowed_origins` is empty.
+
 ## 0.14.25
 
 - **FIX** `masamune-whisker-location`: defer stopping a pending Android foreground service until it has been promoted to the foreground, and consolidate overlapping starts.
