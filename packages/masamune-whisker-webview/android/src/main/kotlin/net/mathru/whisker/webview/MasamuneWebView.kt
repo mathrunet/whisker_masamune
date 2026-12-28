@@ -103,6 +103,9 @@ class MasamuneWebView(context: WhiskerContext) : WhiskerUI<FrameLayout>(context)
     private var javascriptEnabled = true
     private var grantMediaPermissions = false
     private var allowedOrigins: List<String> = emptyList()
+
+    /** Origins open to navigation only: never trusted with the bridge or media access. */
+    private var navigationOrigins: List<String> = emptyList()
     private var userScripts: List<String> = emptyList()
 
     /** Last value of the `url` prop that was loaded (null while showing `html`). */
@@ -139,6 +142,11 @@ class MasamuneWebView(context: WhiskerContext) : WhiskerUI<FrameLayout>(context)
     /** Malformed JSON keeps the previous list, so a bad value never opens navigation up. */
     fun setAllowedOrigins(json: String) {
         allowedOrigins = parseStringArray(json) ?: return
+    }
+
+    /** Malformed JSON keeps the previous list. */
+    fun setNavigationOrigins(json: String) {
+        navigationOrigins = parseStringArray(json) ?: return
     }
 
     fun setUserScripts(json: String) {
@@ -317,7 +325,8 @@ class MasamuneWebView(context: WhiskerContext) : WhiskerUI<FrameLayout>(context)
     // ---- policy -----------------------------------------------------------------------------
 
     private fun isAllowedOrigin(origin: String?): Boolean =
-        origin != null && (allowedOrigins.isEmpty() || allowedOrigins.contains(origin))
+        origin != null &&
+            (allowedOrigins.isEmpty() || allowedOrigins.contains(origin) || navigationOrigins.contains(origin))
 
     private fun isTrustedOrigin(origin: String?): Boolean =
         NativeOriginPolicy.allows(origin, allowedOrigins)

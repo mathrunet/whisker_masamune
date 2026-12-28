@@ -75,6 +75,8 @@ public final class MasamuneWebView: WhiskerUI<UIView> {
     /// False when the host resizes the view for the keyboard (see `setAvoidKeyboard`).
     private var avoidKeyboard = true
     private var allowedOrigins: [String] = []
+    /// Origins open to navigation only: never trusted with the bridge or media access.
+    private var navigationOrigins: [String] = []
     private var userScripts: [String] = []
 
     /// Last value of the `url` prop that was loaded (empty while showing `html`).
@@ -183,6 +185,12 @@ public final class MasamuneWebView: WhiskerUI<UIView> {
         allowedOrigins = origins
     }
 
+    /// Malformed JSON keeps the previous list.
+    func setNavigationOrigins(_ json: String) {
+        guard let origins = Self.parseStringArray(json) else { return }
+        navigationOrigins = origins
+    }
+
     func setUserScripts(_ json: String) {
         guard let scripts = Self.parseStringArray(json), scripts != userScripts else { return }
         userScripts = scripts
@@ -277,7 +285,7 @@ public final class MasamuneWebView: WhiskerUI<UIView> {
 
     private func isAllowedOrigin(_ origin: String?) -> Bool {
         guard let origin else { return false }
-        return allowedOrigins.isEmpty || allowedOrigins.contains(origin)
+        return allowedOrigins.isEmpty || allowedOrigins.contains(origin) || navigationOrigins.contains(origin)
     }
 
     private func isTrustedOrigin(_ origin: String?) -> Bool {

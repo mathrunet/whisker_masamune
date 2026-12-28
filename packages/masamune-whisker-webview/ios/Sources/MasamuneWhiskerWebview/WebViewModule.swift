@@ -26,6 +26,9 @@ public final class WebViewModule: Module {
                 Prop("allowed-origins", clear: { (view: MasamuneWebView) in view.setAllowedOrigins("[]") }) { (view: MasamuneWebView, value: WhiskerValue) in
                     view.setAllowedOrigins(value.asString ?? "[]")
                 }
+                Prop("navigation-origins", clear: { (view: MasamuneWebView) in view.setNavigationOrigins("[]") }) { (view: MasamuneWebView, value: WhiskerValue) in
+                    view.setNavigationOrigins(value.asString ?? "[]")
+                }
                 Prop("user-scripts", clear: { (view: MasamuneWebView) in view.setUserScripts("[]") }) { (view: MasamuneWebView, value: WhiskerValue) in
                     view.setUserScripts(value.asString ?? "[]")
                 }

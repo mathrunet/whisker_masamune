@@ -23,6 +23,7 @@ fn configured() -> WebViewMasamuneAdapter {
             "HTTPS://Host.Example:443/__samurai/",
             "https://host.example",
         ])
+        .navigation_origins(["https://Login.Example:443/path"])
         .grant_media_permissions(true)
         .max_download_bytes(1024)
 }
@@ -32,12 +33,14 @@ fn builder_normalizes_and_exposes_values() {
     let adapter = configured();
     assert_eq!(adapter.get_user_agent(), Some("TestAgent/1.0"));
     assert_eq!(adapter.get_allowed_origins(), ["https://host.example"]);
+    assert_eq!(adapter.get_navigation_origins(), ["https://login.example"]);
     assert!(adapter.get_grant_media_permissions());
     assert_eq!(adapter.get_max_download_bytes(), 1024);
 
     let plain = WebViewMasamuneAdapter::new().user_agent("");
     assert_eq!(plain.get_user_agent(), None);
     assert!(plain.get_allowed_origins().is_empty());
+    assert!(plain.get_navigation_origins().is_empty());
     assert!(!plain.get_grant_media_permissions());
     assert_eq!(plain.get_max_download_bytes(), DEFAULT_MAX_DOWNLOAD_BYTES);
 }
@@ -51,6 +54,7 @@ fn installed_adapter_provides_the_defaults() {
         let expected = WebViewDefaults {
             user_agent: "TestAgent/1.0".into(),
             allowed_origins: vec!["https://host.example".into()],
+            navigation_origins: vec!["https://login.example".into()],
             grant_media_permissions: true,
             max_download_bytes: 1024,
         };

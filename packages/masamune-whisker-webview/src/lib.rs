@@ -197,6 +197,7 @@ pub fn native_masamune_webview(
     grant_media_permissions: Signal<bool>,
     avoid_keyboard: Signal<bool>,
     allowed_origins: Signal<String>,
+    navigation_origins: Signal<String>,
     user_scripts: Signal<String>,
     url: Signal<String>,
     html: Signal<String>,
@@ -225,8 +226,8 @@ pub fn __whisker_element_module_definition() -> whisker::ElementModuleDefinition
 ///
 /// `url` is one-way: changing the signal loads the new address, while navigations inside the
 /// page are reported through `on_load_start` / `on_load` and never written back. `html` is shown
-/// while `url` is empty. Unset `user_agent`, `allowed_origins` and `grant_media_permissions`
-/// use the installed [`WebViewMasamuneAdapter`].
+/// while `url` is empty. Unset `user_agent`, `allowed_origins`, `navigation_origins` and
+/// `grant_media_permissions` use the installed [`WebViewMasamuneAdapter`].
 ///
 /// `user_scripts` run at document start in the main frame only, after `window.whisker` is
 /// defined. Changes to `user_scripts` apply from the next navigation.
@@ -249,6 +250,10 @@ pub fn masamune_web_view(
     /// adapter's; empty allows every origin). Other `http(s)` navigations of the main frame are
     /// cancelled and reported through `on_external_navigation`.
     allowed_origins: Option<Vec<String>>,
+    /// Extra origins the view may navigate to without trusting them, such as a sign-in page the
+    /// app redirects through (default: the adapter's). Their pages cannot use the native bridge
+    /// or media access. Has no effect while `allowed_origins` is empty.
+    navigation_origins: Option<Vec<String>>,
     /// Grant camera / microphone requests of allowed origins (default: the adapter's).
     grant_media_permissions: Option<bool>,
     /// Let the web view avoid the software keyboard itself (iOS only). Pass `false` when the
@@ -267,7 +272,8 @@ pub fn masamune_web_view(
     on_progress: Option<Callback<f32>>,
     /// A main-frame load failed.
     on_error: Option<Callback<WebViewError>>,
-    /// The main frame tried to open an `http(s)` URL outside `allowed_origins` (cancelled).
+    /// The main frame tried to open an `http(s)` URL outside `allowed_origins` and
+    /// `navigation_origins` (cancelled).
     on_external_navigation: Option<Callback<String>>,
     /// The page asked for a new window (`window.open`, `target="_blank"`). No window is created.
     on_open_window: Option<Callback<String>>,
@@ -284,6 +290,10 @@ pub fn masamune_web_view(
         .as_deref()
         .map(normalize_origins)
         .unwrap_or(defaults.allowed_origins);
+    let navigation_origins = navigation_origins
+        .as_deref()
+        .map(normalize_origins)
+        .unwrap_or(defaults.navigation_origins);
     let grant_media_permissions =
         grant_media_permissions.unwrap_or(defaults.grant_media_permissions);
 
@@ -293,6 +303,7 @@ pub fn masamune_web_view(
         .grant_media_permissions(grant_media_permissions)
         .avoid_keyboard(avoid_keyboard)
         .allowed_origins(json_array(&allowed_origins))
+        .navigation_origins(json_array(&navigation_origins))
         .user_scripts(json_array(&user_scripts))
         .url(url.unwrap_or_default())
         .html(html.unwrap_or_default())
@@ -386,6 +397,7 @@ mod tests {
                 "grant-media-permissions",
                 "avoid-keyboard",
                 "allowed-origins",
+                "navigation-origins",
                 "user-scripts",
                 "url",
                 "html",

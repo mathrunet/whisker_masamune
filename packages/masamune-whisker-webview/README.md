@@ -54,13 +54,14 @@ view is not mounted.
 | `javascript_enabled` | `bool` | `true` | Allow JavaScript. |
 | `user_scripts` | `Vec<String>` | `[]` | Scripts run at document start in the main frame, after `window.whisker` is defined. Changes apply from the next navigation. |
 | `allowed_origins` | `Vec<String>` | adapter, else `[]` | Origins such as `https://host` the main frame may load. Empty allows every origin. |
+| `navigation_origins` | `Vec<String>` | adapter, else `[]` | Extra origins the view may navigate to without trusting them, such as a sign-in page. No bridge or media access. No effect while `allowed_origins` is empty. |
 | `grant_media_permissions` | `bool` | adapter, else `false` | Grant camera / microphone requests of allowed origins. |
 | `avoid_keyboard` | `bool` | `true` | iOS: let WKWebView avoid the keyboard by itself. Pass `false` when the host already shrinks the view for the keyboard (such as a `Scaffold`), or the page is drawn in an area smaller than the view. |
 | `on_message` | `Fn(String)` | — | Page -> Rust message. |
 | `on_load_start` / `on_load` | `Fn(String)` | — | A main-frame load started / finished. |
 | `on_progress` | `Fn(f32)` | — | Load progress `0.0..=1.0`. |
 | `on_error` | `Fn(WebViewError)` | — | A main-frame load failed (`url`, `code`, `description`). Cancelled loads are not reported. |
-| `on_external_navigation` | `Fn(String)` | — | The main frame tried to load an `http(s)` URL outside `allowed_origins`. The navigation was cancelled. |
+| `on_external_navigation` | `Fn(String)` | — | The main frame tried to load an `http(s)` URL outside `allowed_origins` and `navigation_origins`. The navigation was cancelled. |
 | `on_open_window` | `Fn(String)` | — | The page asked for a new window. No window is created. |
 | `on_render_process_gone` | `Fn(())` | — | The web content process ended. The view already reloaded the last page (Android creates a new WebView). |
 | `style` | `Style` | — | Whisker style. |
@@ -98,6 +99,7 @@ Origins are compared as `scheme://host[:port]` (lowercase, default ports omitted
 | Navigation | Result |
 |---|---|
 | `http(s)` to an allowed origin (or any origin when the list is empty) | Loaded |
+| `http(s)` to a navigation origin | Loaded, without bridge or media access |
 | `http(s)` elsewhere, main frame | Cancelled, `on_external_navigation(url)` |
 | `http(s)` elsewhere, sub frame | Cancelled silently |
 | `about:` (inline HTML, `srcdoc`) | Loaded |

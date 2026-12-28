@@ -10,8 +10,8 @@ pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 28 * 1024 * 1024;
 /// App-wide defaults of [`crate::MasamuneWebView`] for
 /// [`masamune_whisker_adapter::MasamuneAdapters`].
 ///
-/// A [`crate::MasamuneWebView`] that does not set `user_agent`, `allowed_origins` or
-/// `grant_media_permissions` uses the values of the installed adapter.
+/// A [`crate::MasamuneWebView`] that does not set `user_agent`, `allowed_origins`,
+/// `navigation_origins` or `grant_media_permissions` uses the values of the installed adapter.
 ///
 /// ```ignore
 /// MasamuneAdapters::new()
@@ -28,6 +28,7 @@ pub const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 28 * 1024 * 1024;
 pub struct WebViewMasamuneAdapter {
     user_agent: Option<String>,
     allowed_origins: Vec<String>,
+    navigation_origins: Vec<String>,
     grant_media_permissions: bool,
     max_download_bytes: u64,
 }
@@ -37,6 +38,7 @@ impl Default for WebViewMasamuneAdapter {
         Self {
             user_agent: None,
             allowed_origins: Vec::new(),
+            navigation_origins: Vec::new(),
             grant_media_permissions: false,
             max_download_bytes: DEFAULT_MAX_DOWNLOAD_BYTES,
         }
@@ -65,6 +67,17 @@ impl WebViewMasamuneAdapter {
         self
     }
 
+    /// Extra origins (for example a sign-in page) the view may navigate to without granting them
+    /// the native bridge or media access. Has no effect while the allowed origins are empty.
+    pub fn navigation_origins(
+        mut self,
+        origins: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        let origins: Vec<String> = origins.into_iter().map(Into::into).collect();
+        self.navigation_origins = normalize_origins(&origins);
+        self
+    }
+
     /// Grants camera / microphone requests from allowed origins without asking the page again.
     pub fn grant_media_permissions(mut self, grant: bool) -> Self {
         self.grant_media_permissions = grant;
@@ -87,6 +100,11 @@ impl WebViewMasamuneAdapter {
         &self.allowed_origins
     }
 
+    /// The normalized navigation-only origins.
+    pub fn get_navigation_origins(&self) -> &[String] {
+        &self.navigation_origins
+    }
+
     /// Whether camera / microphone requests are granted.
     pub fn get_grant_media_permissions(&self) -> bool {
         self.grant_media_permissions
@@ -101,6 +119,7 @@ impl WebViewMasamuneAdapter {
         WebViewDefaults {
             user_agent: self.user_agent.clone().unwrap_or_default(),
             allowed_origins: self.allowed_origins.clone(),
+            navigation_origins: self.navigation_origins.clone(),
             grant_media_permissions: self.grant_media_permissions,
             max_download_bytes: self.max_download_bytes,
         }
@@ -126,6 +145,8 @@ pub struct WebViewDefaults {
     pub user_agent: String,
     /// Normalized allowed origins (empty allows every origin).
     pub allowed_origins: Vec<String>,
+    /// Normalized origins open to navigation only (no bridge or media access).
+    pub navigation_origins: Vec<String>,
     /// Whether camera / microphone requests are granted.
     pub grant_media_permissions: bool,
     /// Largest accepted download payload in bytes.
