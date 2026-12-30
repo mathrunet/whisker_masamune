@@ -45,13 +45,30 @@ pub trait AiDebugTransport {
         headers: Vec<(String, String)>,
         body: Value,
     ) -> LocalBoxFuture<'static, Result<Map<String, Value>, AiDebugError>>;
+
+    /// Posts the file at `path` as the raw request body (its type is in `headers`) and returns
+    /// the JSON object of a 2xx answer. Fails unless the transport implements it.
+    fn upload(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        path: std::path::PathBuf,
+    ) -> LocalBoxFuture<'static, Result<Map<String, Value>, AiDebugError>> {
+        let _ = (url, headers, path);
+        async { Err(upload_unsupported()) }.boxed_local()
+    }
+}
+
+fn upload_unsupported() -> AiDebugError {
+    AiDebugError::Transport("this transport cannot upload files".into())
 }
 
 /// reqwest with a shared client (connect timeout 10 s, overall timeout 30 s; the browser's own
 /// timeouts on the web).
 ///
 /// Idle connections are dropped after 15 s, and a request that fails before it is sent (a refused
-/// connection or a pooled connection the tunnel already closed) is sent once more.
+/// connection or a pooled connection the tunnel already closed) is sent once more. File uploads
+/// may take up to 10 minutes and are not available on the web.
 pub struct HttpTransport;
 
 fn client() -> &'static reqwest::Client {
@@ -118,32 +135,75 @@ impl AiDebugTransport for HttpTransport {
         headers: Vec<(String, String)>,
         body: Value,
     ) -> LocalBoxFuture<'static, Result<Map<String, Value>, AiDebugError>> {
+        async move { answer(async || send(&url, &headers, &body).await).await }.boxed_local()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn upload(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        path: std::path::PathBuf,
+    ) -> LocalBoxFuture<'static, Result<Map<String, Value>, AiDebugError>> {
         async move {
-            let response = match send(&url, &headers, &body).await {
-                Err(error) if is_retryable(&error) => {
-                    log::debug!(
-                        target: crate::controller::LOG_TARGET,
-                        "AI Debugger request failed, retrying once: {}",
-                        error_chain(&error)
-                    );
-                    send(&url, &headers, &body).await
+            let read_error = |e: std::io::Error| AiDebugError::Transport(e.to_string());
+            // One handle per attempt, so a missing file fails here with its reason.
+            let first = tokio::fs::File::open(&path).await.map_err(read_error)?;
+            let second = tokio::fs::File::open(&path).await.map_err(read_error)?;
+            let size = first.metadata().await.map_err(read_error)?.len();
+            let handles = std::cell::RefCell::new(vec![second, first]);
+            answer(async || {
+                let body = handles
+                    .borrow_mut()
+                    .pop()
+                    .map(reqwest::Body::from)
+                    .unwrap_or_default();
+                let mut request = client()
+                    .post(&url)
+                    .timeout(UPLOAD_TIMEOUT)
+                    .header(reqwest::header::CONTENT_LENGTH, size)
+                    .body(body);
+                for (name, value) in &headers {
+                    request = request.header(name, value);
                 }
-                result => result,
-            }
-            .map_err(|e| {
-                let message = error_chain(&e);
-                log::warn!(target: crate::controller::LOG_TARGET, "AI Debugger request failed: {message}");
-                AiDebugError::Transport(message)
-            })?;
-            let status = response.status().as_u16();
-            let text = response
-                .text()
-                .await
-                .map_err(|e| AiDebugError::Transport(error_chain(&e)))?;
-            decode(status, &text)
+                request.send().await
+            })
+            .await
         }
         .boxed_local()
     }
+}
+
+/// Large files on a slow connection need more than the client's overall timeout.
+#[cfg(not(target_arch = "wasm32"))]
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Runs `request`, once more when it failed before it was sent, and decodes the answer.
+async fn answer(
+    request: impl AsyncFn() -> Result<reqwest::Response, reqwest::Error>,
+) -> Result<Map<String, Value>, AiDebugError> {
+    let response = match request().await {
+        Err(error) if is_retryable(&error) => {
+            log::debug!(
+                target: crate::controller::LOG_TARGET,
+                "AI Debugger request failed, retrying once: {}",
+                error_chain(&error)
+            );
+            request().await
+        }
+        result => result,
+    }
+    .map_err(|e| {
+        let message = error_chain(&e);
+        log::warn!(target: crate::controller::LOG_TARGET, "AI Debugger request failed: {message}");
+        AiDebugError::Transport(message)
+    })?;
+    let status = response.status().as_u16();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| AiDebugError::Transport(error_chain(&e)))?;
+    decode(status, &text)
 }
 
 /// Applies the Flutter package's response rules.
@@ -252,6 +312,35 @@ mod tests {
             .unwrap();
         assert_eq!(answer["ok"], true);
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn uploads_the_file_as_the_raw_body() {
+        use wiremock::matchers::{body_bytes, header, method, path};
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(method("POST"))
+            .and(path("/files"))
+            .and(header("content-type", "text/plain"))
+            .and(header("content-length", "5"))
+            .and(body_bytes(b"hello"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "file": { "name": "f1" } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let file = std::env::temp_dir().join(format!("ai-debugger-upload-{}", std::process::id()));
+        std::fs::write(&file, b"hello").unwrap();
+        let headers = vec![("content-type".to_owned(), "text/plain".to_owned())];
+        let url = format!("{}/files", server.uri());
+        let answer = HttpTransport
+            .upload(url.clone(), headers.clone(), file.clone())
+            .await
+            .unwrap();
+        assert_eq!(answer["file"]["name"], "f1");
+        std::fs::remove_file(&file).unwrap();
+        assert!(HttpTransport.upload(url, headers, file).await.is_err());
     }
 
     #[tokio::test]

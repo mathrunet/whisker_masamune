@@ -558,3 +558,14 @@ impl AiDebugCamera {
 /// Supplies the current page, route and selected state at send time.
 pub type AiDebugContextProvider =
     Rc<dyn Fn() -> LocalBoxFuture<'static, Option<AiDebugContextSnapshot>>>;
+
+/// A file attached to an instruction ([`crate::AiDebugController::send_with_files`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiDebugFile {
+    /// Where the content is read from.
+    pub path: std::path::PathBuf,
+    /// Name shown to the AI session.
+    pub name: String,
+    /// MIME type (`application/octet-stream` when unknown).
+    pub mime: Option<String>,
+}

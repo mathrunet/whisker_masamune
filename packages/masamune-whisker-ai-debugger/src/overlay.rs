@@ -1,4 +1,5 @@
-//! The floating debugger UI (`lib/src/ai_debug_overlay.dart`).
+//! The floating debugger UI. It looks like the AI debugger built into SamuraiAI
+//! (`apps/web/src/components/debug/SelfDebugger.tsx`).
 //!
 //! Texts and accessibility identifiers/labels match the Flutter package so the same Maestro flows
 //! (`ai_debugger_open`, `ai_debugger_auth_*`, `デバッグ匿名ログイン実行`, …) work on Whisker apps.
@@ -9,44 +10,67 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_channel::oneshot;
+use masamune_whisker_file_picker::{PickedFile, pick_files};
 use masamune_whisker_view_capture::ViewCapture;
 use regex::Regex;
 use whisker::css::{
     AlignItems, Border, Color, Display, FlexDirection, FlexWrap, FontWeight, JustifyContent,
-    Overflow, PositionKind,
+    Overflow, PositionKind, TextOverflow, WhiteSpace,
 };
 use whisker::event::{CustomEvent, TouchEvent};
 use whisker::prelude::*;
-use whisker::{Accessibility, AccessibilityRole, ElementRef, Owner, WhiskerValue};
+use whisker::{
+    Accessibility, AccessibilityRole, AccessibilityState, ElementRef, Owner, WhiskerValue,
+};
 use whisker_icons::{Icon, lucide};
 use whisker_image::Image;
 use whisker_input::{AutoCapitalize, Input, KeyboardType};
 use whisker_safe_area::safe_area_insets;
 
 use crate::config::AiDebugSpawner;
-use crate::controller::{AiDebugController, LOG_TARGET};
+use crate::controller::{AiDebugController, LOG_TARGET, MAX_ATTACHMENTS};
+use crate::providers::{provider_label, provider_mark};
 use crate::settings::AiDebugSettings;
 use crate::types::{
-    AiDebugAccount, AiDebugAuthSnapshot, AiDebugAuthState, AiDebugCameraPicture, AiDebugModel,
-    AiDebugPermissionMode, AiDebugPurchaseProduct,
+    AiDebugAccount, AiDebugAuthSnapshot, AiDebugAuthState, AiDebugCameraPicture, AiDebugFile,
+    AiDebugModel, AiDebugPermissionMode, AiDebugPurchaseProduct,
 };
 use crate::visibility::{hide_for_launch, is_hidden_for_launch};
 
-const TOGGLE_SIZE: f32 = 52.0;
-const CONTROL_SIZE: f32 = 40.0;
-const CONTROL_ICON_SIZE: &str = "22";
-const HEADER_BUTTON_SIZE: f32 = 48.0;
-const HEADER_ICON_SIZE: &str = "24";
-const PANEL_HEIGHT: f32 = 376.0;
+const TOGGLE_SIZE: f32 = 48.0;
+const CONTROL_SIZE: f32 = 36.0;
+const ICON_SIZE: &str = "16";
+const PANEL_MAX_WIDTH: f32 = 384.0;
+const PANEL_FALLBACK_WIDTH: f32 = 344.0;
+/// Header, project and AI selectors, a five-line input and the bottom bar.
+const PANEL_HEIGHT: f32 = 344.0;
+/// Top of the AI list: the header and both selectors.
+const PROVIDER_LIST_TOP: f32 = 142.0;
+const PROVIDER_LIST_MAX_HEIGHT: f32 = 190.0;
+const TOOLS_HEIGHT: f32 = 45.0;
+const ATTACHMENTS_HEIGHT: f32 = 72.0;
+const ATTACHMENT_SIZE: f32 = 56.0;
+/// The server's limit per file.
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
-const PANEL_COLOR: Color = Color::rgba(34, 34, 34, 0.9);
-const DIALOG_COLOR: Color = Color::rgba(34, 34, 34, 0.97);
-const CHIP_COLOR: Color = Color::rgba(255, 255, 255, 0.08);
-const SELECTED_COLOR: Color = Color::rgba(138, 180, 248, 0.35);
-const TEXT_COLOR: Color = Color::rgb(255, 255, 255);
-const SUB_TEXT_COLOR: Color = Color::rgba(255, 255, 255, 0.7);
-const ERROR_COLOR: Color = Color::rgb(255, 138, 128);
-const ACCENT_COLOR: Color = Color::rgb(178, 255, 89);
+const BACKGROUND_COLOR: Color = Color::rgb(11, 12, 14);
+const CARD_COLOR: Color = Color::rgb(21, 22, 25);
+const LINE_COLOR: Color = Color::rgb(39, 44, 52);
+/// Border of selectors, inputs and tool buttons.
+const FRAME_COLOR: Color = Color::rgb(82, 82, 82);
+const TOOL_COLOR: Color = Color::rgb(64, 64, 64);
+const TEXT_COLOR: Color = Color::rgb(249, 250, 250);
+const SUB_TEXT_COLOR: Color = Color::rgb(159, 165, 173);
+const ERROR_COLOR: Color = Color::rgb(248, 113, 113);
+const PRIMARY_COLOR: Color = Color::rgb(220, 38, 38);
+/// The send button while there is nothing to send.
+const DISABLED_COLOR: Color = Color::rgb(163, 163, 163);
+
+pub(crate) const TEXT_HEX: &str = "#F9FAFA";
+const SUB_TEXT_HEX: &str = "#9FA5AD";
+const TOOL_HEX: &str = "#D4D4D4";
+const PRIMARY_HEX: &str = "#DC2626";
+const PLACEHOLDER_HEX: &str = "#737373";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PanelView {
@@ -98,36 +122,43 @@ impl RequestType {
     }
 }
 
-/// A selector color: the Material base color and its lighter shade 300 for the icon.
+/// Border, background (drawn at 20 %) and icon color of a selector.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Tone {
-    base: (u8, u8, u8),
-    light: &'static str,
+    border: (u8, u8, u8),
+    fill: (u8, u8, u8),
+    icon: &'static str,
 }
 
 const RED: Tone = Tone {
-    base: (244, 67, 54),
-    light: "#E57373",
+    border: (231, 0, 11),
+    fill: (130, 24, 26),
+    icon: "#FFA2A2",
 };
 const TEAL: Tone = Tone {
-    base: (0, 150, 136),
-    light: "#4DB6AC",
+    border: (0, 150, 137),
+    fill: (11, 79, 74),
+    icon: "#46ECD5",
 };
 const BLUE: Tone = Tone {
-    base: (33, 150, 243),
-    light: "#64B5F6",
+    border: (21, 93, 252),
+    fill: (28, 57, 142),
+    icon: "#8EC5FF",
 };
 const ORANGE: Tone = Tone {
-    base: (255, 152, 0),
-    light: "#FFB74D",
+    border: (245, 73, 0),
+    fill: (126, 42, 12),
+    icon: "#FFB86A",
 };
 const PURPLE: Tone = Tone {
-    base: (156, 39, 176),
-    light: "#BA68C8",
+    border: (152, 16, 250),
+    fill: (89, 22, 139),
+    icon: "#DAB2FF",
 };
-const GREEN: Tone = Tone {
-    base: (76, 175, 80),
-    light: "#81C784",
+const EMERALD: Tone = Tone {
+    border: (0, 153, 102),
+    fill: (0, 79, 59),
+    icon: "#5EE9B5",
 };
 
 fn mode_icon(mode: AiDebugPermissionMode) -> &'static str {
@@ -146,7 +177,7 @@ fn mode_tone(mode: AiDebugPermissionMode) -> Tone {
 
 fn model_icon(model: AiDebugModel) -> &'static str {
     match model {
-        AiDebugModel::Astra => lucide::Award,
+        AiDebugModel::Astra => lucide::Crown,
         AiDebugModel::Sol => lucide::Star,
         AiDebugModel::Terra => lucide::Zap,
         AiDebugModel::Luna => lucide::Wind,
@@ -158,15 +189,48 @@ fn model_tone(model: AiDebugModel) -> Tone {
         AiDebugModel::Astra => RED,
         AiDebugModel::Sol => PURPLE,
         AiDebugModel::Terra => ORANGE,
-        AiDebugModel::Luna => GREEN,
+        AiDebugModel::Luna => EMERALD,
     }
 }
 
-/// A screenshot kept in the panel (a PNG under the app cache).
+/// A screenshot (a PNG under the app cache) or a picked file kept in the panel.
 #[derive(Clone, PartialEq, Debug)]
-struct Shot {
+struct Attachment {
     id: u64,
     path: String,
+    /// `None` for screenshots.
+    file: Option<PickedFile>,
+}
+
+impl Attachment {
+    fn is_screenshot(&self) -> bool {
+        self.file.is_none()
+    }
+
+    /// Deletes the copy the file picker made.
+    fn discard(&self) {
+        if let Some(file) = &self.file {
+            let _ = file.delete();
+        }
+    }
+}
+
+/// The disabled project selector's text.
+#[derive(Clone, PartialEq, Debug)]
+enum Project {
+    Loading,
+    Unknown,
+    Named(String),
+}
+
+impl Project {
+    fn label(&self) -> &str {
+        match self {
+            Self::Loading => "読み込み中…",
+            Self::Unknown => "プロジェクトを取得できません",
+            Self::Named(name) => name,
+        }
+    }
 }
 
 /// UI state shared by the overlay's parts.
@@ -180,7 +244,11 @@ struct Ui {
     text: RwSignal<String>,
     email: RwSignal<String>,
     password: RwSignal<String>,
-    shots: RwSignal<Vec<Shot>>,
+    attachments: RwSignal<Vec<Attachment>>,
+    project: RwSignal<Project>,
+    provider_list: RwSignal<bool>,
+    /// The app configured login, purchase or camera tools.
+    has_tools: bool,
     preview: RwSignal<Option<String>>,
     settings: RwSignal<AiDebugSettings>,
     settings_open: RwSignal<bool>,
@@ -268,7 +336,13 @@ pub fn ai_debugger(controller: AiDebugController, children: Children) -> Element
         text: signal(String::new()),
         email: signal(String::new()),
         password: signal(String::new()),
-        shots: signal(Vec::new()),
+        attachments: signal(Vec::new()),
+        project: signal(Project::Loading),
+        provider_list: signal(false),
+        has_tools: {
+            let config = controller.config();
+            config.auth.is_some() || config.purchase.is_some() || config.camera.is_some()
+        },
         preview: signal(None),
         settings: signal(settings.clone()),
         settings_open: signal(false),
@@ -427,11 +501,33 @@ impl Capturer {
     }
 }
 
-fn next_shot_id() -> u64 {
+fn next_attachment_id() -> u64 {
     thread_local! {
         static NEXT: Cell<u64> = const { Cell::new(1) };
     }
     NEXT.with(|next| next.replace(next.get() + 1))
+}
+
+/// Adds a screenshot, dropping the oldest screenshots beyond `max`. False when the panel is full.
+fn add_screenshot(attachments: &mut Vec<Attachment>, path: String, max: usize) -> bool {
+    while attachments.iter().filter(|a| a.is_screenshot()).count() >= max.max(1)
+        && let Some(oldest) = attachments.iter().position(Attachment::is_screenshot)
+    {
+        attachments.remove(oldest);
+    }
+    if attachments.len() >= MAX_ATTACHMENTS {
+        return false;
+    }
+    attachments.push(Attachment {
+        id: next_attachment_id(),
+        path,
+        file: None,
+    });
+    true
+}
+
+fn attachment_limit_text() -> String {
+    format!("添付は{MAX_ATTACHMENTS}件までです")
 }
 
 /// Captures the app and adds it to the panel, dropping the oldest beyond the limit.
@@ -441,15 +537,13 @@ fn capture_screenshot(ctx: &Ctx, open: bool) {
         match ctx.capture().capture().await {
             Ok(path) => {
                 let max = ctx.controller().config().max_screenshots;
-                ctx.ui.shots.update(|shots| {
-                    shots.push(Shot {
-                        id: next_shot_id(),
-                        path,
-                    });
-                    while shots.len() > max {
-                        shots.remove(0);
-                    }
-                });
+                let mut added = true;
+                ctx.ui
+                    .attachments
+                    .update(|attachments| added = add_screenshot(attachments, path, max));
+                if !added {
+                    ctx.ui.status.set(Some(attachment_limit_text()));
+                }
                 if open {
                     ctx.ui.expanded.set(true);
                 }
@@ -458,6 +552,64 @@ fn capture_screenshot(ctx: &Ctx, open: bool) {
                 .ui
                 .status
                 .set(Some(format!("Screenshot failed: {error}"))),
+        }
+    });
+}
+
+/// Lets the user pick files with the system document picker.
+fn attach_files(ctx: &Ctx) {
+    let ui = ctx.ui;
+    if ui.sending.get_untracked() {
+        return;
+    }
+    if ui.attachments.with_untracked(Vec::len) >= MAX_ATTACHMENTS {
+        ui.status.set(Some(attachment_limit_text()));
+        return;
+    }
+    ui.status.set(None);
+    spawn_local(async move {
+        let picked = match pick_files(true, Some(MAX_FILE_BYTES)).await {
+            Ok(picked) => picked,
+            Err(error) => {
+                ui.status
+                    .set(Some(format!("ファイルを選択できませんでした: {error}")));
+                return;
+            }
+        };
+        let mut problems = Vec::new();
+        if !picked.too_large.is_empty() {
+            problems.push(format!(
+                "100MBを超えるファイルは添付できません: {}",
+                picked.too_large.join("、")
+            ));
+        }
+        let (empty, files): (Vec<_>, Vec<_>) =
+            picked.files.into_iter().partition(|file| file.size == 0);
+        if !empty.is_empty() {
+            problems.push("空のファイルは添付できません".to_owned());
+        }
+        let mut rejected = empty;
+        ui.attachments.update(|attachments| {
+            for file in files {
+                if attachments.len() >= MAX_ATTACHMENTS {
+                    rejected.push(file);
+                    continue;
+                }
+                attachments.push(Attachment {
+                    id: next_attachment_id(),
+                    path: file.path.clone(),
+                    file: Some(file),
+                });
+            }
+        });
+        if rejected.iter().any(|file| file.size > 0) {
+            problems.push(attachment_limit_text());
+        }
+        for file in &rejected {
+            let _ = file.delete();
+        }
+        if !problems.is_empty() {
+            ui.status.set(Some(problems.join("\n")));
         }
     });
 }
@@ -510,10 +662,10 @@ fn incident_notification(ui: Ui) -> Element {
                     max_width: px(480),
                     padding: (px(12), px(14)),
                     border_radius: px(12),
-                    background_color: Color::rgba(42, 42, 42, 0.94),
-                ),
+                    background_color: CARD_COLOR,
+                ).border(line(LINE_COLOR)),
             ) {
-                Text(value: "✦", style: label(ACCENT_COLOR, 18.0, false))
+                Icon(svg: lucide::Sparkles, color: PRIMARY_HEX, size: "18")
                 Text(value: text, style: label(TEXT_COLOR, 13.0, true).flex_shrink(1.0))
             }
         }
@@ -599,10 +751,35 @@ fn auth_observation(ctx: Ctx) -> Element {
 // ---- Floating button / panel ------------------------------------------------------------------
 
 fn panel_size(ui: &Ui) -> (f32, f32) {
-    let (width, _) = ui.screen.get();
+    let (width, height) = ui.screen.get();
     let insets = safe_area_insets().get();
-    let available = (width - insets.leading as f32 - insets.trailing as f32 - 16.0).max(160.0);
-    (available.min(360.0), PANEL_HEIGHT)
+    // The screen size is unknown (0) until the first metrics arrive.
+    let available = if width > 0.0 {
+        (width - insets.leading as f32 - insets.trailing as f32 - 16.0).max(160.0)
+    } else {
+        PANEL_FALLBACK_WIDTH
+    };
+    let wanted = panel_height(ui.has_tools, ui.attachments.with(|a| !a.is_empty()));
+    let room = height - insets.top as f32 - insets.bottom as f32 - 16.0;
+    (
+        available.min(PANEL_MAX_WIDTH),
+        if height > 0.0 {
+            wanted.min(room.max(240.0))
+        } else {
+            wanted
+        },
+    )
+}
+
+fn panel_height(tools: bool, attachments: bool) -> f32 {
+    let mut height = PANEL_HEIGHT;
+    if tools {
+        height += TOOLS_HEIGHT;
+    }
+    if attachments {
+        height += ATTACHMENTS_HEIGHT;
+    }
+    height
 }
 
 fn item_size(ui: &Ui) -> (f32, f32) {
@@ -613,20 +790,45 @@ fn item_size(ui: &Ui) -> (f32, f32) {
     }
 }
 
-/// Keeps `position` inside the safe area of the screen (when the screen size is known).
-fn clamp(position: (f32, f32), screen: (f32, f32), item: (f32, f32)) -> (f32, f32) {
-    let insets = safe_area_insets().get_untracked();
-    let (min_x, min_y) = (insets.leading as f32, insets.top as f32);
-    let axis = |value: f32, min: f32, size: f32, end_inset: f32, item: f32| {
+/// Keeps `position` inside the safe area of the screen (when the screen size is known), `margin`
+/// away from its edges.
+fn clamp(
+    position: (f32, f32),
+    screen: (f32, f32),
+    item: (f32, f32),
+    insets: (f32, f32, f32, f32),
+    margin: f32,
+) -> (f32, f32) {
+    let axis = |value: f32, start: f32, size: f32, end: f32, item: f32| {
+        let min = start + margin;
         if size <= 0.0 {
             return value.max(min);
         }
-        value.clamp(min, (size - end_inset - item).max(min))
+        value.clamp(min, (size - end - margin - item).max(min))
     };
+    let (left, top, right, bottom) = insets;
     (
-        axis(position.0, min_x, screen.0, insets.trailing as f32, item.0),
-        axis(position.1, min_y, screen.1, insets.bottom as f32, item.1),
+        axis(position.0, left, screen.0, right, item.0),
+        axis(position.1, top, screen.1, bottom, item.1),
     )
+}
+
+/// `(left, top, right, bottom)` of the safe area.
+fn insets() -> (f32, f32, f32, f32) {
+    let insets = safe_area_insets().get();
+    (
+        insets.leading as f32,
+        insets.top as f32,
+        insets.trailing as f32,
+        insets.bottom as f32,
+    )
+}
+
+/// Where the button or the panel is drawn for `position`. Opening the panel near an edge does not
+/// change `position`, so the button returns to its place.
+fn placed(ui: &Ui, position: (f32, f32)) -> (f32, f32) {
+    let margin = if ui.expanded.get() { 8.0 } else { 0.0 };
+    clamp(position, ui.screen.get(), item_size(ui), insets(), margin)
 }
 
 /// Touch position and item position when a drag started.
@@ -641,7 +843,7 @@ struct Drag {
 
 impl Drag {
     fn start(&self, ui: Ui, event: &TouchEvent) {
-        let (x, y) = ui.position.get_untracked();
+        let (x, y) = placed(&ui, ui.position.get_untracked());
         self.start.set(Some((event.detail.x, event.detail.y, x, y)));
         self.dragged.set(false);
     }
@@ -655,12 +857,7 @@ impl Drag {
             return;
         }
         self.dragged.set(true);
-        let item = item_size(&ui);
-        ui.position.set(clamp(
-            (x + dx as f32, y + dy as f32),
-            ui.screen.get_untracked(),
-            item,
-        ));
+        ui.position.set(placed(&ui, (x + dx as f32, y + dy as f32)));
     }
 
     fn end(&self) {
@@ -671,18 +868,8 @@ impl Drag {
 #[component]
 fn floating(ctx: Ctx) -> Element {
     let ui = ctx.ui;
-    // Clamp again when the screen, the safe area or the size changes.
-    effect(move || {
-        let item = item_size(&ui);
-        let screen = ui.screen.get();
-        let position = ui.position.get_untracked();
-        let clamped = clamp(position, screen, item);
-        if clamped != position {
-            ui.position.set(clamped);
-        }
-    });
     let style = computed(move || {
-        let (x, y) = ui.position.get();
+        let (x, y) = placed(&ui, ui.position.get());
         let (width, height) = item_size(&ui);
         css!(position: PositionKind::Absolute, z_index: 1500)
             .left(px(x))
@@ -746,15 +933,16 @@ fn toggle(ctx: Ctx) -> Element {
                 display: Display::Flex,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                background_color: Color::rgba(0, 0, 0, 0.55),
-            ),
+                background_color: CARD_COLOR,
+                opacity: 0.7,
+            ).border(line(LINE_COLOR)),
             on_touchstart_catch: on_touchstart,
             on_touchmove_catch: on_touchmove,
             on_touchend_catch: on_touchend,
             on_tap_catch: on_tap,
             on_longpress_catch: on_longpress,
         ) {
-            Text(value: "✦", style: label(SUB_TEXT_COLOR, 22.0, false))
+            Icon(svg: lucide::Sparkles, color: SUB_TEXT_HEX, size: "24")
         }
     }
 }
@@ -796,17 +984,19 @@ fn panel(ctx: Ctx) -> Element {
             style: css!(
                 width: percent(100),
                 height: percent(100),
-                padding: px(12),
-                border_radius: px(16),
+                position: PositionKind::Relative,
+                border_radius: px(12),
                 display: Display::Flex,
                 flex_direction: FlexDirection::Column,
-                gap: px(8),
                 overflow: Overflow::Hidden,
-                background_color: PANEL_COLOR,
-            ),
+                background_color: CARD_COLOR,
+            ).border(line(LINE_COLOR)),
             on_tap_catch: |_| {},
         ) {
-            LabelMarker(accessibility: accessibility)
+            // Out of the flow, so it does not push the header down.
+            View(style: css!(position: PositionKind::Absolute, left: px(0), top: px(0))) {
+                LabelMarker(accessibility: accessibility)
+            }
             Show(when: move || ui.view.get() == PanelView::Prompt) {
                 PromptPanel(ctx: ctx)
             }
@@ -823,14 +1013,10 @@ fn panel(ctx: Ctx) -> Element {
     }
 }
 
-/// Title row: drag handle, optional back button, optional settings button and the close button.
+/// Title row, which drags the panel: the close button, the title and the settings button, or
+/// the back button, the title and the close button in the other views.
 #[component]
-fn panel_header(
-    ctx: Ctx,
-    title: &'static str,
-    #[prop(default = false)] back: bool,
-    #[prop(default = false)] settings: bool,
-) -> Element {
+fn panel_header(ctx: Ctx, title: &'static str, #[prop(default = false)] back: bool) -> Element {
     let ui = ctx.ui;
     let drag = Drag::default();
     let on_touchstart = {
@@ -842,11 +1028,27 @@ fn panel_header(
         move |event: TouchEvent| drag.moved(ui, &event)
     };
     let on_touchend = move |_: TouchEvent| drag.end();
-    let leading = if back {
-        render! {
+    // Collapsing unmounts the prompt panel, whose cleanup cancels the voice input.
+    let close = render! {
+        View(
+            accessibility: Accessibility::new()
+                .identifier("ai_debugger_close")
+                .label("閉じる")
+                .role(AccessibilityRole::Button),
+            style: icon_button(),
+            on_tap: move |_| {
+                ui.view.set(PanelView::Prompt);
+                ui.expanded.set(false);
+            },
+        ) {
+            Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
+        }
+    };
+    let (leading, trailing) = if back {
+        let back = render! {
             View(
                 accessibility: button_a11y("AI入力へ戻る"),
-                style: header_icon_button(),
+                style: icon_button(),
                 on_tap: move |_| {
                     if !ui.busy.get_untracked() {
                         ui.error.set(None);
@@ -854,58 +1056,44 @@ fn panel_header(
                     }
                 },
             ) {
-                Icon(svg: lucide::ArrowLeft, color: "#FFFFFF", size: HEADER_ICON_SIZE)
+                Icon(svg: lucide::ArrowLeft, color: TEXT_HEX, size: ICON_SIZE)
             }
-        }
+        };
+        (back, close)
     } else {
-        render! { Icon(svg: lucide::Sparkles, color: "#FFFFFF", size: "20") }
-    };
-    let settings_button = if settings {
-        render! {
+        let settings = render! {
             View(
                 accessibility: button_a11y("設定"),
-                style: header_icon_button(),
+                style: icon_button(),
                 on_tap: move |_| {
                     if !ui.sending.get_untracked() {
                         open_settings(&ctx);
                     }
                 },
             ) {
-                Icon(svg: lucide::Settings, color: "#FFFFFF", size: HEADER_ICON_SIZE)
+                Icon(svg: lucide::Settings, color: SUB_TEXT_HEX, size: ICON_SIZE)
             }
-        }
-    } else {
-        render! { Fragment {} }
+        };
+        (close, settings)
     };
     render! {
         View(
             style: css!(
+                height: px(49),
+                flex_shrink: 0.0,
+                padding: (px(0), px(12)),
                 display: Display::Flex,
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                gap: px(8),
-            ),
+                gap: px(12),
+            ).border_bottom(line(LINE_COLOR)),
             on_touchstart: on_touchstart,
             on_touchmove: on_touchmove,
             on_touchend: on_touchend,
         ) {
             Fragment { {leading} }
-            Text(value: title, style: label(TEXT_COLOR, 18.0, true).flex_grow(1.0))
-            Fragment { {settings_button} }
-            View(
-                accessibility: Accessibility::new()
-                    .identifier("ai_debugger_close")
-                    .label("閉じる")
-                    .role(AccessibilityRole::Button),
-                style: header_icon_button(),
-                // Collapsing unmounts the prompt panel, whose cleanup cancels the voice input.
-                on_tap: move |_| {
-                    ui.view.set(PanelView::Prompt);
-                    ui.expanded.set(false);
-                },
-            ) {
-                Icon(svg: lucide::X, color: "#FFFFFF", size: HEADER_ICON_SIZE)
-            }
+            Text(value: title, style: fill_line(label(TEXT_COLOR, 16.0, true)))
+            Fragment { {trailing} }
         }
     }
 }
@@ -946,7 +1134,16 @@ fn prompt_panel(ctx: Ctx) -> Element {
     };
     let tools = if has_auth || has_purchase || has_camera {
         render! {
-            View(style: css!(display: Display::Flex, flex_direction: FlexDirection::Row, gap: px(6))) {
+            View(style: css!(
+                height: px(TOOLS_HEIGHT),
+                flex_shrink: 0.0,
+                padding: (px(0), px(8)),
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                gap: px(8),
+                background_color: BACKGROUND_COLOR,
+            ).border_bottom(line(LINE_COLOR))) {
                 Show(when: move || has_auth) {
                     View(
                         accessibility: auth_a11y,
@@ -990,21 +1187,20 @@ fn prompt_panel(ctx: Ctx) -> Element {
     let mode_label = computed(move || ui.settings.get().manual_permission_mode.label().to_owned());
     let model_label = computed(move || ui.settings.get().manual_model.label().to_owned());
     let request_icon = computed(move || ui.request_type.get().icon().to_owned());
-    let request_color = computed(move || ui.request_type.get().tone().light.to_owned());
-    let request_style = computed(move || control_button(Some(ui.request_type.get().tone())));
+    let request_color = computed(move || ui.request_type.get().tone().icon.to_owned());
+    let request_style = computed(move || selector_button(ui.request_type.get().tone()));
     let mode_icon_svg =
         computed(move || mode_icon(ui.settings.get().manual_permission_mode).to_owned());
     let mode_color = computed(move || {
         mode_tone(ui.settings.get().manual_permission_mode)
-            .light
+            .icon
             .to_owned()
     });
     let mode_style =
-        computed(move || control_button(Some(mode_tone(ui.settings.get().manual_permission_mode))));
+        computed(move || selector_button(mode_tone(ui.settings.get().manual_permission_mode)));
     let model_icon_svg = computed(move || model_icon(ui.settings.get().manual_model).to_owned());
-    let model_color = computed(move || model_tone(ui.settings.get().manual_model).light.to_owned());
-    let model_style =
-        computed(move || control_button(Some(model_tone(ui.settings.get().manual_model))));
+    let model_color = computed(move || model_tone(ui.settings.get().manual_model).icon.to_owned());
+    let model_style = computed(move || selector_button(model_tone(ui.settings.get().manual_model)));
     // The voice input exists only with the `voice` feature (development builds).
     #[cfg(feature = "voice")]
     let (voice_button, voice_partial) = if controller.voice_input_available() {
@@ -1013,7 +1209,7 @@ fn prompt_panel(ctx: Ctx) -> Element {
             render! { VoiceButton(ctx: ctx) },
             render! {
                 Show(when: move || ui.voice_partial.with(|text| !text.is_empty())) {
-                    Text(value: partial, style: label(SUB_TEXT_COLOR, 12.0, false).opacity(0.7))
+                    Text(value: partial, style: message(SUB_TEXT_COLOR).opacity(0.7))
                 }
             },
         )
@@ -1026,89 +1222,103 @@ fn prompt_panel(ctx: Ctx) -> Element {
         if ui.sending.get() {
             lucide::LoaderCircle
         } else {
-            lucide::SendHorizontal
+            lucide::Send
         }
         .to_owned()
     });
+    let send_style = computed(move || {
+        let ready = !ui.sending.get() && ui.text.with(|text| !text.trim().is_empty());
+        let color = if ready { PRIMARY_COLOR } else { DISABLED_COLOR };
+        css!(
+            height: px(CONTROL_SIZE),
+            flex_shrink: 0.0,
+            padding: (px(0), px(10)),
+            border_radius: px(8),
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            gap: px(4),
+            background_color: color,
+        )
+    });
+    let send_a11y = computed(move || {
+        button_a11y("送信").state(
+            AccessibilityState::new()
+                .disabled(ui.sending.get() || ui.text.with(|text| text.trim().is_empty())),
+        )
+    });
+    let attach_button = if masamune_whisker_file_picker::is_supported() {
+        render! {
+            View(
+                accessibility: button_a11y("ファイルを添付"),
+                style: tool_button(),
+                on_tap: move |_| attach_files(&ctx),
+            ) {
+                Icon(svg: lucide::Paperclip, color: TOOL_HEX, size: ICON_SIZE)
+            }
+        }
+    } else {
+        render! { Fragment {} }
+    };
+    // Seven buttons share one row: narrow phones get smaller gaps, then a send button without text.
+    let bar_style = computed(move || {
+        css!(
+            height: px(CONTROL_SIZE + 16.0),
+            flex_shrink: 0.0,
+            padding: (px(0), px(8)),
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: px(if panel_size(&ui).0 >= 372.0 { 8 } else { 4 }),
+            background_color: BACKGROUND_COLOR,
+        )
+    });
+    let send_text = move || panel_size(&ui).0 >= 340.0;
+    load_project(&ctx);
+    on_cleanup(move || ui.provider_list.set(false));
     render! {
         Fragment {
-            PanelHeader(ctx: ctx, title: "AI Debugger", settings: true)
+            PanelHeader(ctx: ctx, title: "AIデバッガー")
+            Selectors(ui: ui)
             Fragment { {tools} }
             View(
                 accessibility: Accessibility::new().label("AIデバッガー指示入力"),
-                style: css!(flex_grow: 1.0, display: Display::Flex),
+                style: css!(flex_grow: 1.0, flex_shrink: 1.0, min_height: px(48), display: Display::Flex),
             ) {
                 Input(
                     text: ui.text,
-                    placeholder: "AIへの指示",
+                    placeholder: "問題や修正したい内容を入力",
                     multiline: true,
-                    style: input_style().flex_grow(1.0),
-                    placeholder_color: "#9E9E9E",
-                    caret_color: "#FFFFFF",
+                    style: css!(flex_grow: 1.0, padding: px(12), font_size: px(14), color: TEXT_COLOR),
+                    placeholder_color: PLACEHOLDER_HEX,
+                    caret_color: TEXT_HEX,
                 )
+            }
+            Show(when: move || ui.attachments.with(|a| !a.is_empty())) {
+                Attachments(ui: ui)
             }
             Fragment { {voice_partial} }
             Show(when: move || ui.status.with(Option::is_some)) {
-                Text(value: status, style: label(SUB_TEXT_COLOR, 11.0, false))
+                Text(value: status, style: message(SUB_TEXT_COLOR))
             }
-            View(style: css!(
-                display: Display::Flex,
-                flex_direction: FlexDirection::Row,
-                flex_wrap: FlexWrap::Wrap,
-                align_items: AlignItems::Center,
-                gap: px(6),
-            )) {
-                Fragment { {voice_button} }
+            View(style: bar_style) {
                 View(
                     accessibility: button_a11y("スクリーンショット"),
-                    style: control_button(None),
+                    style: tool_button(),
                     on_tap: move |_| capture_screenshot(&ctx, false),
                 ) {
-                    Icon(svg: lucide::MonitorSmartphone, color: "#FFFFFF", size: CONTROL_ICON_SIZE)
+                    Icon(svg: lucide::Camera, color: TOOL_HEX, size: ICON_SIZE)
                 }
-                ForEach(
-                    each: move || ui.shots.get(),
-                    key: |shot: &Shot| shot.id,
-                    children: move |shot: ReadSignal<Shot>| {
-                        let Shot { id, path } = shot.get_untracked();
-                        let src = format!("file://{path}");
-                        render! {
-                            View(style: css!(width: px(48), height: px(48), position: PositionKind::Relative)) {
-                                View(
-                                    style: css!(width: px(48), height: px(48), border_radius: px(6), overflow: Overflow::Hidden),
-                                    on_tap: move |_| ui.preview.set(Some(path.clone())),
-                                ) {
-                                    Image(src: src, style: css!(width: px(48), height: px(48)))
-                                }
-                                View(
-                                    accessibility: button_a11y("スクリーンショットを削除"),
-                                    style: css!(
-                                        position: PositionKind::Absolute,
-                                        top: px(-4),
-                                        right: px(-4),
-                                        width: px(18),
-                                        height: px(18),
-                                        border_radius: px(9),
-                                        display: Display::Flex,
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        background_color: Color::rgba(0, 0, 0, 0.8),
-                                    ),
-                                    on_tap: move |_| ui.shots.update(|shots| shots.retain(|s| s.id != id)),
-                                ) {
-                                    Text(value: "×", style: label(TEXT_COLOR, 11.0, false))
-                                }
-                            }
-                        }
-                    },
-                )
+                Fragment { {voice_button} }
+                Fragment { {attach_button} }
                 View(style: css!(flex_grow: 1.0)) {}
                 View(
                     accessibility: computed(move || button_a11y(&request_label.get())),
                     style: request_style,
                     on_tap: move |_| ui.request_type.update(|t| *t = t.next()),
                 ) {
-                    Icon(svg: request_icon, color: request_color, size: CONTROL_ICON_SIZE)
+                    Icon(svg: request_icon, color: request_color, size: ICON_SIZE)
                 }
                 View(
                     accessibility: computed(move || button_a11y(&format!("Mode {}", mode_label.get()))),
@@ -1117,7 +1327,7 @@ fn prompt_panel(ctx: Ctx) -> Element {
                         s.manual_permission_mode = s.manual_permission_mode.next();
                     }),
                 ) {
-                    Icon(svg: mode_icon_svg, color: mode_color, size: CONTROL_ICON_SIZE)
+                    Icon(svg: mode_icon_svg, color: mode_color, size: ICON_SIZE)
                 }
                 View(
                     accessibility: computed(move || button_a11y(&format!("Model {}", model_label.get()))),
@@ -1126,16 +1336,256 @@ fn prompt_panel(ctx: Ctx) -> Element {
                         s.manual_model = s.manual_model.next();
                     }),
                 ) {
-                    Icon(svg: model_icon_svg, color: model_color, size: CONTROL_ICON_SIZE)
+                    Icon(svg: model_icon_svg, color: model_color, size: ICON_SIZE)
                 }
                 View(
-                    accessibility: button_a11y("送信"),
-                    style: control_button(None),
+                    accessibility: send_a11y,
+                    style: send_style,
                     on_tap: move |_| send(&ctx),
                 ) {
-                    Icon(svg: send_icon, color: "#B2FF59", size: CONTROL_ICON_SIZE)
+                    Icon(svg: send_icon, color: "#FFFFFF", size: ICON_SIZE)
+                    Show(when: send_text) {
+                        Text(value: "送信", style: label(Color::rgb(255, 255, 255), 14.0, false))
+                    }
                 }
             }
+            Show(when: move || ui.provider_list.get()) {
+                ProviderList(ctx: ctx)
+            }
+        }
+    }
+}
+
+/// Shows the project of the run, registering the run when that has not succeeded yet.
+fn load_project(ctx: &Ctx) {
+    let ui = ctx.ui;
+    if matches!(ui.project.get_untracked(), Project::Named(_)) {
+        return;
+    }
+    let controller = ctx.controller();
+    ui.project.set(Project::Loading);
+    spawn_local(async move {
+        if let Err(error) = controller.register().await {
+            log::debug!(target: LOG_TARGET, "AI Debugger project is unknown: {error}");
+        }
+        ui.project.set(
+            controller
+                .project_name()
+                .map_or(Project::Unknown, Project::Named),
+        );
+    });
+}
+
+/// The project (always disabled: the server decides it) and the AI that handles the request.
+#[component]
+fn selectors(ui: Ui) -> Element {
+    let project = computed(move || ui.project.with(|project| project.label().to_owned()));
+    let project_a11y = computed(move || {
+        Accessibility::new()
+            .label(format!("プロジェクト {}", project.get()))
+            .role(AccessibilityRole::Button)
+            .state(AccessibilityState::new().disabled(true))
+    });
+    let provider = computed(move || provider_label(ui.settings.get().provider.as_deref()));
+    let provider_a11y = computed(move || button_a11y(&format!("AIの選択 {}", provider.get())));
+    let mark = computed(move || {
+        provider_mark(ui.settings.get().provider.as_deref())
+            .0
+            .to_owned()
+    });
+    let mark_color = computed(move || {
+        provider_mark(ui.settings.get().provider.as_deref())
+            .1
+            .to_owned()
+    });
+    let chevron = computed(move || {
+        if ui.provider_list.get() {
+            lucide::ChevronUp
+        } else {
+            lucide::ChevronDown
+        }
+        .to_owned()
+    });
+    render! {
+        View(style: css!(
+            flex_shrink: 0.0,
+            padding: px(8),
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            gap: px(8),
+            background_color: BACKGROUND_COLOR,
+        ).border_bottom(line(LINE_COLOR))) {
+            View(accessibility: project_a11y, style: select_style(LINE_COLOR).opacity(0.5)) {
+                Text(value: project, style: fill_line(label(TEXT_COLOR, 14.0, false)))
+                Icon(svg: lucide::ChevronDown, color: SUB_TEXT_HEX, size: ICON_SIZE)
+            }
+            View(
+                accessibility: provider_a11y,
+                style: select_style(FRAME_COLOR),
+                on_tap: move |_| {
+                    if !ui.sending.get_untracked() {
+                        ui.provider_list.update(|open| *open = !*open);
+                    }
+                },
+            ) {
+                Icon(svg: mark, color: mark_color, size: ICON_SIZE)
+                Text(value: provider, style: fill_line(label(TEXT_COLOR, 14.0, false)))
+                Icon(svg: chevron, color: SUB_TEXT_HEX, size: ICON_SIZE)
+            }
+        }
+    }
+}
+
+/// The open AI list over the panel; a tap outside closes it.
+#[component]
+fn provider_list(ctx: Ctx) -> Element {
+    let ui = ctx.ui;
+    let choices: Vec<Option<String>> = std::iter::once(None)
+        .chain(ctx.controller().providers().iter().cloned().map(Some))
+        .collect();
+    render! {
+        View(
+            style: css!(
+                position: PositionKind::Absolute,
+                top: px(0), left: px(0), right: px(0), bottom: px(0),
+                z_index: 10,
+            ),
+            on_tap_catch: move |_| ui.provider_list.set(false),
+        ) {
+            ScrollView(style: css!(
+                position: PositionKind::Absolute,
+                top: px(PROVIDER_LIST_TOP),
+                left: px(8),
+                right: px(8),
+                max_height: px(PROVIDER_LIST_MAX_HEIGHT),
+                border_radius: px(8),
+                background_color: CARD_COLOR,
+            ).border(line(FRAME_COLOR))) {
+                ForEach(
+                    each: move || choices.clone(),
+                    key: |provider: &Option<String>| provider.clone().unwrap_or_default(),
+                    children: move |provider: ReadSignal<Option<String>>| {
+                        let provider = provider.get_untracked();
+                        let shown = provider_label(provider.as_deref());
+                        let (mark, mark_color) = provider_mark(provider.as_deref());
+                        let selected = ui.settings.get_untracked().provider == provider;
+                        let a11y = button_a11y(&format!("AI {shown}")).state(AccessibilityState::new().selected(selected));
+                        let check = if selected {
+                            render! { Icon(svg: lucide::Check, color: PRIMARY_HEX, size: ICON_SIZE) }
+                        } else {
+                            render! { Fragment {} }
+                        };
+                        render! {
+                            View(
+                                accessibility: a11y,
+                                style: css!(
+                                    height: px(CONTROL_SIZE),
+                                    padding: (px(0), px(12)),
+                                    display: Display::Flex,
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    gap: px(8),
+                                    background_color: if selected { LINE_COLOR } else { CARD_COLOR },
+                                ),
+                                on_tap_catch: move |_| {
+                                    ui.provider_list.set(false);
+                                    let provider = provider.clone();
+                                    update_manual(&ctx, |settings| settings.provider = provider);
+                                },
+                            ) {
+                                Icon(svg: mark, color: mark_color, size: ICON_SIZE)
+                                Text(value: shown, style: fill_line(label(TEXT_COLOR, 14.0, false)))
+                                Fragment { {check} }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/// Screenshots (tap: preview) and files, each with a remove button.
+#[component]
+fn attachments(ui: Ui) -> Element {
+    render! {
+        ScrollView(
+            axis: ScrollAxis::Horizontal,
+            show_scroll_indicator: false,
+            style: css!(
+                height: px(ATTACHMENTS_HEIGHT),
+                flex_shrink: 0.0,
+                padding: (px(8), px(12)),
+                flex_direction: FlexDirection::Row,
+                gap: px(8),
+            ),
+        ) {
+            ForEach(
+                each: move || ui.attachments.get(),
+                key: |attachment: &Attachment| attachment.id,
+                children: move |attachment: ReadSignal<Attachment>| {
+                    let attachment = attachment.get_untracked();
+                    let id = attachment.id;
+                    let remove_label = match &attachment.file {
+                        None => "スクリーンショットを削除".to_owned(),
+                        Some(file) => format!("{}を削除", file.name),
+                    };
+                    let content = match attachment.file.clone() {
+                        None => {
+                            let path = attachment.path.clone();
+                            let src = format!("file://{path}");
+                            render! {
+                                View(
+                                    style: attachment_style().width(px(ATTACHMENT_SIZE)),
+                                    on_tap: move |_| ui.preview.set(Some(path.clone())),
+                                ) {
+                                    Image(src: src, style: css!(width: px(ATTACHMENT_SIZE), height: px(ATTACHMENT_SIZE)))
+                                }
+                            }
+                        }
+                        Some(file) => render! {
+                            View(style: attachment_style()
+                                .max_width(px(192))
+                                .padding_left(px(10))
+                                .padding_right(px(28))) {
+                                View(style: css!(flex_shrink: 0.0)) {
+                                    Icon(svg: lucide::FileText, color: TEXT_HEX, size: ICON_SIZE)
+                                }
+                                Text(value: file.name, style: one_line(label(TEXT_COLOR, 12.0, false)))
+                            }
+                        },
+                    };
+                    render! {
+                        View(style: css!(position: PositionKind::Relative, flex_shrink: 0.0)) {
+                            Fragment { {content} }
+                            View(
+                                accessibility: button_a11y(&remove_label),
+                                style: css!(
+                                    position: PositionKind::Absolute,
+                                    top: px(2),
+                                    right: px(2),
+                                    width: px(20),
+                                    height: px(20),
+                                    border_radius: px(10),
+                                    display: Display::Flex,
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    background_color: Color::rgba(0, 0, 0, 0.6),
+                                ),
+                                on_tap_catch: move |_| {
+                                    if ui.sending.get_untracked() {
+                                        return;
+                                    }
+                                    attachment.discard();
+                                    ui.attachments.update(|all| all.retain(|a| a.id != id));
+                                },
+                            ) {
+                                Icon(svg: lucide::X, color: "#FFFFFF", size: "12")
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 }
@@ -1193,14 +1643,18 @@ fn voice_button(ctx: Ctx) -> Element {
     });
     let color = computed(move || {
         if ui.voice_state.get() == VoiceState::Recording {
-            RED.light
+            RED.icon
         } else {
-            "#FFFFFF"
+            TOOL_HEX
         }
         .to_owned()
     });
     let style = computed(move || {
-        control_button((ui.voice_state.get() == VoiceState::Recording).then_some(RED))
+        if ui.voice_state.get() == VoiceState::Recording {
+            selector_button(RED)
+        } else {
+            tool_button()
+        }
     });
     render! {
         View(
@@ -1208,7 +1662,7 @@ fn voice_button(ctx: Ctx) -> Element {
             style: style,
             on_tap: move |_| toggle_voice(&ctx, &input),
         ) {
-            Icon(svg: icon, color: color, size: CONTROL_ICON_SIZE)
+            Icon(svg: icon, color: color, size: ICON_SIZE)
         }
     }
 }
@@ -1323,18 +1777,32 @@ fn send(ctx: &Ctx) {
         &controller.config().edit_command,
         &controller.config().improve_command_text(),
     );
-    let shots = ui.shots.get_untracked();
+    let attachments = ui.attachments.get_untracked();
     ui.sending.set(true);
     ui.status.set(None);
     spawn_local(async move {
-        let images: Vec<Vec<u8>> = shots
+        let images: Vec<Vec<u8>> = attachments
             .iter()
-            .filter_map(|shot| std::fs::read(&shot.path).ok())
+            .filter(|attachment| attachment.is_screenshot())
+            .filter_map(|attachment| std::fs::read(&attachment.path).ok())
             .collect();
-        match controller.send(&instruction, &images, None, None).await {
+        let files: Vec<AiDebugFile> = attachments
+            .iter()
+            .filter_map(|attachment| attachment.file.clone())
+            .map(|file| AiDebugFile {
+                path: file.path.into(),
+                name: file.name,
+                mime: file.mime,
+            })
+            .collect();
+        match controller
+            .send_with_files(&instruction, &images, &files, None, None)
+            .await
+        {
             Ok(session) => {
                 ui.text.set(String::new());
-                ui.shots.set(Vec::new());
+                attachments.iter().for_each(Attachment::discard);
+                ui.attachments.set(Vec::new());
                 ui.expanded.set(false);
                 ui.status.set(Some(match session {
                     Some(id) => format!("Session: {id}"),
@@ -1531,8 +1999,8 @@ fn login_panel(ctx: Ctx) -> Element {
                         auto_capitalize: AutoCapitalize::None,
                         autocorrect: false,
                         spell_check: false,
-                        style: input_style().height(px(40)),
-                        placeholder_color: "#9E9E9E",
+                        style: input_style().height(px(36)).width(percent(100)),
+                        placeholder_color: PLACEHOLDER_HEX,
                     )
                 }
                 View(accessibility: Accessibility::new().label("デバッグログイン パスワード")) {
@@ -1543,8 +2011,8 @@ fn login_panel(ctx: Ctx) -> Element {
                         auto_capitalize: AutoCapitalize::None,
                         autocorrect: false,
                         spell_check: false,
-                        style: input_style().height(px(40)),
-                        placeholder_color: "#9E9E9E",
+                        style: input_style().height(px(36)).width(percent(100)),
+                        placeholder_color: PLACEHOLDER_HEX,
                     )
                 }
                 View(
@@ -1592,6 +2060,7 @@ fn login_panel(ctx: Ctx) -> Element {
     render! {
         Fragment {
             PanelHeader(ctx: ctx, title: "デバッグログイン", back: true)
+            View(style: panel_body()) {
             Fragment { {body} }
             Show(when: move || has_anonymous) {
                 View(
@@ -1606,6 +2075,7 @@ fn login_panel(ctx: Ctx) -> Element {
             }
             Show(when: move || ui.error.with(Option::is_some)) {
                 Text(value: error, style: label(ERROR_COLOR, 12.0, false))
+            }
             }
         }
     }
@@ -1721,6 +2191,7 @@ fn purchase_panel(ctx: Ctx) -> Element {
     render! {
         Fragment {
             PanelHeader(ctx: ctx, title: "デバッグ課金", back: true)
+            View(style: panel_body()) {
             ScrollView(style: css!(flex_grow: 1.0)) {
                 Text(value: "課金中", style: label(TEXT_COLOR, 13.0, true))
                 Show(when: move || purchased.with(Vec::is_empty)) {
@@ -1746,7 +2217,7 @@ fn purchase_panel(ctx: Ctx) -> Element {
                                         run_operation(ctx.ui, (purchase.cancel)(product.clone()));
                                     },
                                 ) {
-                                    Text(value: "×", style: label(TEXT_COLOR, 14.0, false))
+                                    Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
                                 }
                             }
                         }
@@ -1807,6 +2278,7 @@ fn purchase_panel(ctx: Ctx) -> Element {
             }
             Show(when: move || !error.get().is_empty()) {
                 Text(value: error, style: label(ERROR_COLOR, 12.0, false))
+            }
             }
         }
     }
@@ -1908,6 +2380,7 @@ fn camera_panel(ctx: Ctx) -> Element {
     render! {
         Fragment {
             PanelHeader(ctx: ctx, title: "デバッグカメラ", back: true)
+            View(style: panel_body()) {
             ScrollView(style: css!(flex_grow: 1.0)) {
                 Text(value: "設定中", style: label(TEXT_COLOR, 13.0, true))
                 Show(when: move || active.with(Option::is_none), fallback: {
@@ -1925,7 +2398,7 @@ fn camera_panel(ctx: Ctx) -> Element {
                                         run_operation(ctx.ui, (camera.unset)());
                                     },
                                 ) {
-                                    Text(value: "×", style: label(TEXT_COLOR, 14.0, false))
+                                    Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
                                 }
                             }
                         }
@@ -1989,6 +2462,7 @@ fn camera_panel(ctx: Ctx) -> Element {
             Show(when: move || !error.get().is_empty()) {
                 Text(value: error, style: label(ERROR_COLOR, 12.0, false))
             }
+            }
         }
     }
 }
@@ -2023,7 +2497,7 @@ fn preview(ui: Ui) -> Element {
                 style: icon_button(),
                 on_tap_catch: move |_| ui.preview.set(None),
             ) {
-                Text(value: "×", style: label(TEXT_COLOR, 22.0, false))
+                Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
             }
         }
     }
@@ -2119,22 +2593,22 @@ fn settings_dialog(ctx: Ctx) -> Element {
                 width: percent(90),
                 max_width: px(420),
                 max_height: percent(85),
-                padding: px(16),
-                gap: px(10),
-                border_radius: px(16),
+                padding: px(12),
+                gap: px(12),
+                border_radius: px(12),
                 display: Display::Flex,
                 flex_direction: FlexDirection::Column,
-                background_color: DIALOG_COLOR,
-            )) {
-                View(style: css!(display: Display::Flex, flex_direction: FlexDirection::Row, align_items: AlignItems::Center)) {
-                    Text(value: "AI Debugger設定", style: label(TEXT_COLOR, 16.0, true).flex_grow(1.0))
+                background_color: CARD_COLOR,
+            ).border(line(LINE_COLOR))) {
+                View(style: css!(display: Display::Flex, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, gap: px(12))) {
                     View(
                         accessibility: button_a11y("設定を閉じる"),
                         style: icon_button(),
                         on_tap: move |_| ui.settings_open.set(false),
                     ) {
-                        Text(value: "×", style: label(TEXT_COLOR, 18.0, false))
+                        Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
                     }
+                    Text(value: "AIデバッガー設定", style: fill_line(label(TEXT_COLOR, 16.0, true)))
                 }
                 ScrollView(style: css!(flex_shrink: 1.0)) {
                     Show(when: move || has_providers) {
@@ -2145,7 +2619,7 @@ fn settings_dialog(ctx: Ctx) -> Element {
                                 key: |provider: &Option<String>| provider.clone().unwrap_or_default(),
                                 children: move |provider: ReadSignal<Option<String>>| {
                                     let provider = provider.get_untracked();
-                                    let shown = provider.clone().unwrap_or_else(|| "自動".into());
+                                    let shown = provider_label(provider.as_deref());
                                     let a11y = button_a11y(&format!(
                                         "AI Debugger provider {}",
                                         provider.clone().unwrap_or_else(|| "automatic".into())
@@ -2195,14 +2669,14 @@ fn settings_dialog(ctx: Ctx) -> Element {
                 View(style: css!(display: Display::Flex, flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexEnd, gap: px(8))) {
                     View(
                         accessibility: button_a11y("キャンセル"),
-                        style: chip_style(false),
+                        style: chip_style(false).height(px(36)).padding((px(0), px(16))),
                         on_tap: move |_| ui.settings_open.set(false),
                     ) {
                         Text(value: "キャンセル", style: label(TEXT_COLOR, 13.0, false))
                     }
                     View(
                         accessibility: button_a11y("保存"),
-                        style: chip_style(true),
+                        style: action_button().padding((px(0), px(16))),
                         on_tap: move |_| save_settings(&ctx),
                     ) {
                         Text(value: "保存", style: label(TEXT_COLOR, 13.0, true))
@@ -2324,86 +2798,151 @@ fn button_a11y(label: &str) -> Accessibility {
         .role(AccessibilityRole::Button)
 }
 
+fn line(color: Color) -> Border {
+    Border::new().width(px(1)).solid().color(color)
+}
+
+/// Keeps a text on one line and ends it with an ellipsis when it does not fit.
+fn one_line(style: Css) -> Css {
+    style
+        .white_space(WhiteSpace::Nowrap)
+        .overflow(Overflow::Hidden)
+        .text_overflow(TextOverflow::Ellipsis)
+        .flex_shrink(1.0)
+        .min_width(px(0))
+}
+
+/// [`one_line`] that takes the rest of the row without squeezing the icons next to it.
+fn fill_line(style: Css) -> Css {
+    one_line(style).flex_grow(1.0).flex_basis(px(0))
+}
+
+/// Status lines between the input and the bottom bar.
+fn message(color: Color) -> Css {
+    label(color, 12.0, false).padding((px(0), px(12), px(8), px(12)))
+}
+
+/// Framed icon buttons of the headers and rows.
 fn icon_button() -> Css {
     css!(
-        min_width: px(32),
+        width: px(32),
         height: px(32),
-        padding: (px(0), px(6)),
-        border_radius: px(16),
+        flex_shrink: 0.0,
+        border_radius: px(6),
         display: Display::Flex,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
+        background_color: BACKGROUND_COLOR,
     )
+    .border(line(LINE_COLOR))
 }
 
-/// The round icon buttons of the panel header (larger touch target than `icon_button`).
-fn header_icon_button() -> Css {
+fn select_style(border: Color) -> Css {
     css!(
-        width: px(HEADER_BUTTON_SIZE),
-        height: px(HEADER_BUTTON_SIZE),
-        border_radius: px(HEADER_BUTTON_SIZE / 2.0),
+        height: px(CONTROL_SIZE),
+        padding: (px(0), px(12)),
+        border_radius: px(8),
         display: Display::Flex,
-        justify_content: JustifyContent::Center,
+        flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
+        gap: px(8),
+        background_color: BACKGROUND_COLOR,
     )
+    .border(line(border))
 }
 
-/// The square buttons of the prompt's bottom row; `tone` adds the tinted selector frame.
-fn control_button(tone: Option<Tone>) -> Css {
-    let style = css!(
+fn control_button(background: Color, border: Color) -> Css {
+    css!(
         width: px(CONTROL_SIZE),
         height: px(CONTROL_SIZE),
-        border_radius: px(10),
+        flex_shrink: 0.0,
+        border_radius: px(8),
         display: Display::Flex,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
-    );
-    match tone {
-        Some(Tone {
-            base: (r, g, b), ..
-        }) => style.background_color(Color::rgba(r, g, b, 0.16)).border(
-            Border::new()
-                .width(px(1))
-                .solid()
-                .color(Color::rgba(r, g, b, 0.75)),
-        ),
-        None => style,
-    }
+        background_color: background,
+    )
+    .border(line(border))
+}
+
+/// Screenshot, voice input and file buttons.
+fn tool_button() -> Css {
+    control_button(TOOL_COLOR, FRAME_COLOR)
+}
+
+/// Request type, mode and model buttons.
+fn selector_button(tone: Tone) -> Css {
+    let ((r, g, b), (fr, fg, fb)) = (tone.border, tone.fill);
+    control_button(Color::rgba(fr, fg, fb, 0.2), Color::rgb(r, g, b))
+}
+
+fn attachment_style() -> Css {
+    css!(
+        height: px(ATTACHMENT_SIZE),
+        border_radius: px(6),
+        overflow: Overflow::Hidden,
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Center,
+        gap: px(8),
+        background_color: LINE_COLOR,
+    )
+}
+
+/// Content of the login, purchase and camera views.
+fn panel_body() -> Css {
+    css!(
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        min_height: px(0),
+        padding: px(12),
+        display: Display::Flex,
+        flex_direction: FlexDirection::Column,
+        gap: px(8),
+    )
 }
 
 fn chip_style(selected: bool) -> Css {
+    let (background, border) = if selected {
+        (Color::rgba(130, 24, 26, 0.2), PRIMARY_COLOR)
+    } else {
+        (BACKGROUND_COLOR, LINE_COLOR)
+    };
     css!(
         padding: (px(6), px(10)),
-        border_radius: px(14),
+        border_radius: px(8),
         display: Display::Flex,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
-        background_color: if selected { SELECTED_COLOR } else { CHIP_COLOR },
+        background_color: background,
     )
+    .border(line(border))
 }
 
 fn action_button() -> Css {
     css!(
-        height: px(40),
-        border_radius: px(20),
+        height: px(36),
+        flex_shrink: 0.0,
+        border_radius: px(8),
         display: Display::Flex,
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
-        background_color: SELECTED_COLOR,
+        background_color: PRIMARY_COLOR,
     )
 }
 
 fn list_row() -> Css {
     css!(
         min_height: px(40),
-        padding: (px(8), px(10)),
-        border_radius: px(10),
+        padding: (px(4), px(10)),
+        border_radius: px(8),
         display: Display::Flex,
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
-        background_color: CHIP_COLOR,
+        background_color: BACKGROUND_COLOR,
         margin_bottom: px(6),
     )
+    .border(line(LINE_COLOR))
 }
 
 fn wrap_row() -> Css {
@@ -2419,11 +2958,12 @@ fn wrap_row() -> Css {
 fn input_style() -> Css {
     css!(
         padding: (px(8), px(10)),
-        border_radius: px(10),
+        border_radius: px(8),
         font_size: px(14),
         color: TEXT_COLOR,
-        background_color: Color::rgba(255, 255, 255, 0.08),
+        background_color: BACKGROUND_COLOR,
     )
+    .border(line(FRAME_COLOR))
 }
 
 #[cfg(test)]
@@ -2536,6 +3076,62 @@ mod tests {
             instruction_text("x", RequestType::RequirementsEdit, EDIT, IMPROVE),
             "/dev:habaki:edit\n\nx"
         );
+    }
+
+    #[test]
+    fn screenshots_replace_the_oldest_and_keep_files() {
+        let file = |n: usize| Attachment {
+            id: 1000 + n as u64,
+            path: format!("/f{n}"),
+            file: Some(PickedFile {
+                path: format!("/f{n}"),
+                name: format!("f{n}"),
+                mime: None,
+                size: 1,
+            }),
+        };
+        let mut attachments = vec![file(0)];
+        for n in 0..3 {
+            assert!(add_screenshot(&mut attachments, format!("/s{n}"), 2));
+        }
+        let paths: Vec<_> = attachments.iter().map(|a| a.path.as_str()).collect();
+        assert_eq!(paths, ["/f0", "/s1", "/s2"]);
+
+        let mut full: Vec<_> = (0..MAX_ATTACHMENTS).map(file).collect();
+        assert!(!add_screenshot(&mut full, "/s".into(), 2));
+        assert_eq!(full.len(), MAX_ATTACHMENTS);
+    }
+
+    #[test]
+    fn positions_stay_inside_the_safe_area() {
+        let insets = (0.0, 47.0, 0.0, 34.0);
+        let screen = (360.0, 740.0);
+        let button = (TOGGLE_SIZE, TOGGLE_SIZE);
+        let place = |position, item, margin| clamp(position, screen, item, insets, margin);
+        assert_eq!(place((16.0, 80.0), button, 0.0), (16.0, 80.0));
+        assert_eq!(place((-5.0, 0.0), button, 0.0), (0.0, 47.0));
+        assert_eq!(
+            place((999.0, 999.0), button, 0.0),
+            (312.0, 740.0 - 34.0 - 48.0)
+        );
+        // The open panel keeps its distance from both edges.
+        assert_eq!(place((16.0, 80.0), (344.0, 344.0), 8.0), (8.0, 80.0));
+        // Unknown screen size.
+        assert_eq!(
+            clamp((999.0, 80.0), (0.0, 0.0), button, insets, 0.0),
+            (999.0, 80.0)
+        );
+    }
+
+    #[test]
+    fn the_panel_grows_with_its_rows() {
+        assert_eq!(panel_height(false, false), PANEL_HEIGHT);
+        assert_eq!(
+            panel_height(true, true),
+            PANEL_HEIGHT + TOOLS_HEIGHT + ATTACHMENTS_HEIGHT
+        );
+        // The open AI list stays inside the panel.
+        const { assert!(PROVIDER_LIST_TOP + PROVIDER_LIST_MAX_HEIGHT < PANEL_HEIGHT) };
     }
 
     #[test]
