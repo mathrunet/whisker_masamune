@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.27
+
+- **NEW** `masamune-whisker-file-picker`: pick files of any type with the system document picker (iOS `UIDocumentPickerViewController`, Android Storage Access Framework). Copies go to the app's cache, files above `max_bytes` are skipped and reported, and no permission is needed.
+- **NEW** `masamune-whisker-ai-debugger`: the button, the panel and its login, purchase, camera and settings views now look like the AI debugger built into SamuraiAI. The panel shows the project the session is created in (a disabled selector) and picks the AI directly. Accessibility identifiers and existing labels are unchanged.
+- **NEW** `masamune-whisker-ai-debugger`: attach files of any type (100 MB each, 10 attachments per request including screenshots). `AiDebugController` gains `send_with_files`, `upload_file` and `project_name`; `AiDebugTransport` gains `upload` with a default that reports it as unsupported.
+- **FIX** `masamune-whisker-ai-debugger`: opening the panel near a screen edge no longer moves the floating button.
+
 ## 0.14.26
 
 - **NEW** `masamune-whisker-webview`: `navigation_origins` (component prop and adapter default) lists extra origins the view may navigate to without trusting them, such as a sign-in page the app redirects through. Their pages get neither the native bridge nor camera / microphone access. It has no effect while `allowed_origins` is empty.

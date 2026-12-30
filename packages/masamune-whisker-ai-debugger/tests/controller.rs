@@ -10,8 +10,8 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::LocalBoxFuture;
 use masamune_whisker_ai_debugger::{
-    AiDebugAccount, AiDebugContextSnapshot, AiDebugController, AiDebugError, AiDebugModel,
-    AiDebugPermissionMode, AiDebugSettings, AiDebugSettingsStore, AiDebugTransport,
+    AiDebugAccount, AiDebugContextSnapshot, AiDebugController, AiDebugError, AiDebugFile,
+    AiDebugModel, AiDebugPermissionMode, AiDebugSettings, AiDebugSettingsStore, AiDebugTransport,
     AiDebuggerConfig, MemorySettingsStore,
 };
 use masamune_whisker_logger::{Flavor, LoggerAdapter};
@@ -85,6 +85,17 @@ impl AiDebugTransport for MockTransport {
             }
         }
         .boxed_local()
+    }
+
+    /// Recorded with the file content as the body.
+    fn upload(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        path: std::path::PathBuf,
+    ) -> LocalBoxFuture<'static, Result<Map<String, Value>, AiDebugError>> {
+        let content = std::fs::read_to_string(path).unwrap();
+        self.post(url, headers, content.into())
     }
 }
 
@@ -180,6 +191,122 @@ async fn registers_once_and_sends_requests() {
         assert_eq!(request["context"]["route"], "/home");
         assert_eq!(request["context"]["values"]["apiToken"], "[REDACTED]");
         assert_eq!(request["context"]["values"]["email"], "[REDACTED_EMAIL]");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sends_files_within_the_attachment_limit() {
+    run(async {
+        let transport = MockTransport::default();
+        for name in ["f1", "f2"] {
+            transport.answer("/files", Ok(json!({ "file": { "name": name } })));
+        }
+        let path = std::env::temp_dir().join(format!("ai-debugger-files-{}", std::process::id()));
+        std::fs::write(&path, "content").unwrap();
+        let file = |name: &str, mime: Option<&str>| AiDebugFile {
+            path: path.clone(),
+            name: name.into(),
+            mime: mime.map(Into::into),
+        };
+        let files = [
+            file("記録.txt", Some("text/plain")),
+            file("b", None),
+            file("dropped", None),
+        ];
+        let controller = AiDebugController::new(config(&transport)).unwrap();
+        controller
+            .send_with_files("fix", &vec![vec![1]; 8], &files, None, None)
+            .await
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let calls = transport.calls.borrow();
+        let uploads: Vec<_> = calls
+            .iter()
+            .filter(|c| c.path.ends_with("/files"))
+            .collect();
+        assert_eq!(uploads.len(), 2);
+        assert_eq!(uploads[0].body, "content");
+        let header = |call: &Call, name: &str| {
+            call.headers
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            header(uploads[0], "x-asset-filename").as_deref(),
+            Some("%E8%A8%98%E9%8C%B2.txt")
+        );
+        assert_eq!(
+            header(uploads[0], "content-type").as_deref(),
+            Some("text/plain")
+        );
+        assert_eq!(header(uploads[0], "x-api-key").as_deref(), Some("key"));
+        assert_eq!(
+            header(uploads[1], "content-type").as_deref(),
+            Some("application/octet-stream")
+        );
+        drop(calls);
+        assert_eq!(
+            transport.bodies("/request")[0]["fileNames"],
+            json!(["f1", "f2"])
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rejected_file_stops_the_request() {
+    run(async {
+        let transport = MockTransport::default();
+        transport.answer(
+            "/files",
+            Err(AiDebugError::Http {
+                status: 413,
+                message: "too large".into(),
+            }),
+        );
+        let path = std::env::temp_dir().join(format!("ai-debugger-reject-{}", std::process::id()));
+        std::fs::write(&path, "x").unwrap();
+        let file = AiDebugFile {
+            path: path.clone(),
+            name: "a".into(),
+            mime: None,
+        };
+        let controller = AiDebugController::new(config(&transport)).unwrap();
+        let error = controller
+            .send_with_files("fix", &[], &[file], None, None)
+            .await
+            .unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(error.status(), Some(413));
+        assert!(transport.bodies("/request").is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_name_comes_from_the_registration() {
+    run(async {
+        let transport = MockTransport::default();
+        transport.answer(
+            "/runs",
+            Ok(json!({ "ok": true, "project": { "name": "masamune" } })),
+        );
+        let controller = AiDebugController::new(config(&transport)).unwrap();
+        assert_eq!(controller.project_name(), None);
+        controller.register().await.unwrap();
+        assert_eq!(controller.project_name().as_deref(), Some("masamune"));
+
+        // An older server, or a project that is not readable.
+        for answer in [json!({}), json!({ "project": { "name": null } })] {
+            let transport = MockTransport::default();
+            transport.answer("/runs", Ok(answer));
+            let controller = AiDebugController::new(config(&transport)).unwrap();
+            controller.register().await.unwrap();
+            assert_eq!(controller.project_name(), None);
+        }
     })
     .await;
 }

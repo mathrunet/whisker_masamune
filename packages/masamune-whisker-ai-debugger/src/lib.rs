@@ -6,6 +6,7 @@ mod config;
 mod controller;
 mod logger_adapter;
 mod overlay;
+mod providers;
 mod redact;
 mod settings;
 mod transport;
@@ -26,8 +27,8 @@ pub use transport::{AiDebugError, AiDebugTransport, HttpTransport};
 pub use types::{
     AiDebugAccount, AiDebugAuth, AiDebugAuthBootState, AiDebugAuthRestoreState,
     AiDebugAuthSnapshot, AiDebugAuthState, AiDebugCallbackResult, AiDebugCamera,
-    AiDebugCameraPicture, AiDebugContextProvider, AiDebugContextSnapshot, AiDebugModel,
-    AiDebugPermissionMode, AiDebugPurchase, AiDebugPurchaseProduct,
+    AiDebugCameraPicture, AiDebugContextProvider, AiDebugContextSnapshot, AiDebugFile,
+    AiDebugModel, AiDebugPermissionMode, AiDebugPurchase, AiDebugPurchaseProduct,
 };
 pub use visibility::{hide_for_launch, is_hidden_for_launch};
 pub use voice::protocol::{

@@ -24,6 +24,7 @@ git repository or crates.io.
 | `masamune-whisker-share` | OS share sheet |
 | `masamune-whisker-youtube` | [YouTube player (IFrame Player API in a native web view) and a 16:9 `YouTube` box](packages/masamune-whisker-youtube/README.md) |
 | `masamune-whisker-image-picker` | Gallery / camera picker with resizing |
+| `masamune-whisker-file-picker` | [Pick files of any type with the system document picker (iOS, Android)](packages/masamune-whisker-file-picker/README.md) |
 | `masamune-whisker-barcode-scanner` | [QR code scanner element (iOS AVFoundation, Android CameraX + ZXing) with permission flow, torch and duplicate filtering, and pure-Rust QR decoding of image files](packages/masamune-whisker-barcode-scanner/README.md) |
 | `masamune-whisker-audio-capture` | [Microphone capture as 16 kHz PCM16 chunks (iOS, Android, Web)](packages/masamune-whisker-audio-capture/README.md) |
 | `masamune-whisker-speech-recognition` | [On-device streaming speech recognition with partial results (Android)](packages/masamune-whisker-speech-recognition/README.md) |
@@ -177,7 +178,7 @@ Crates with an adapter: admob, ai-debugger, apple-sign-in, attribution, auth0, b
 firebase-ai, firebase-app-check, firebase-remote-config, google-sign-in, image-picker,
 in-app-review, local-notification and messaging. messaging-firebase plugs FCM into messaging's
 `MessagingMasamuneAdapter` (with `RuntimeMessagingAdapter` for the test flavor) and configures
-iOS push with its CNG plugin. share and view-capture have no runtime settings, and build-time
+iOS push with its CNG plugin. file-picker, share and view-capture have no runtime settings, and build-time
 settings stay in their CNG plugins.
 
 ```rust

@@ -52,6 +52,7 @@ whisker-safe-area.workspace = true
 masamune-whisker-logger.workspace = true
 masamune-whisker-view-capture.workspace = true
 masamune-whisker-device-info.workspace = true
+masamune-whisker-file-picker.workspace = true
 masamune-whisker-billing = { workspace = true, optional = true }
 masamune-whisker-image-picker = { workspace = true, optional = true }
 masamune-whisker-audio-capture = { workspace = true, optional = true }
@@ -77,6 +78,11 @@ web-sys = { version = "0.3", optional = true, features = [
     "Window",
 ] }
 wasm-bindgen = { version = "0.2", optional = true }
+
+# Attached files are streamed from disk.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true, features = ["stream"] }
+tokio = { workspace = true, features = ["fs"] }
 
 # Apple platforms use the OS TLS stack (Security.framework) so apps ship no non-OS encryption.
 [target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]

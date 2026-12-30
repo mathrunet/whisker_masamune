@@ -1,7 +1,7 @@
 # masamune-whisker-ai-debugger
 
 AI debugger for dev and test builds of Whisker apps, ported from Flutter's `masamune_ai_debugger`. A floating
-button opens a panel that sends instructions and screenshots to SamuraiAI, and unexpected errors,
+button opens a panel that sends instructions, screenshots and files to SamuraiAI, and unexpected errors,
 panics and slow operations become AI sessions automatically. It speaks the same
 `/api/app-debug/*` API and exposes the same accessibility identifiers and labels as the Flutter
 package, so the existing SamuraiAI backend and Maestro flows work unchanged.
@@ -82,8 +82,11 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
 ## What it does
 
 - **Panel**: tap the button to open it, long-press to take a screenshot and open it, drag to move
-  it (the panel moves by its title row). Type an instruction, attach up to six screenshots, and
-  pick the request type (`不具合修正` / `要件修正`, which prefixes the edit command,
+  it (the panel moves by its title row). The panel looks like the AI debugger built into
+  SamuraiAI. Its first selector shows the project the session is created in; it is always disabled
+  because the server decides the project (`AiDebugController::project_name`). The second one picks
+  the AI (`自動` or one of `providers`) and is saved with the settings. Type an instruction, attach
+  screenshots (up to six) and files (up to 100 MB each; 10 attachments in total), and pick the request type (`不具合修正` / `要件修正`, which prefixes the edit command,
   `/dev:kiwame:edit` by default; see `edit_command` / `基準改善`, which prefixes the improve
   command, `/dev:kiwame:improve` by default; see `improve_command`), the mode
   (`Plan` / `bypassPermissions`, defaulting to `bypassPermissions`) and the model (`Astra` / `Sol` / `Terra` / `Luna`) with the
@@ -150,6 +153,15 @@ assert!(debugger.config().is_hosted());
   app being debugged. A host app should not route its own logs, handled errors and panics to the
   hosted run, so it normally registers neither.
 
+## Files
+
+On Android and iOS the paperclip button opens the system document picker
+(`masamune-whisker-file-picker`; no permission or setup needed). The picked files are copied to
+the app's cache, uploaded with the request (`POST /api/app-debug/runs/{runId}/files`, the raw
+content with its type and an `X-Asset-Filename` header) and deleted when they are sent or removed.
+`AiDebugController::send_with_files` does the same without the panel. A custom `AiDebugTransport`
+has to implement `upload` to support files.
+
 ## Voice input (development builds only)
 
 With the `voice` feature the prompt panel gets a microphone button (accessibility label
@@ -158,7 +170,7 @@ instruction field and tap again to stop. SamuraiAI answers
 `POST /api/app-debug/runs/{runId}/speech-token` with the provider chosen in Settings → Voice input:
 
 - **Google Cloud Vertex AI** (`provider: "vertex"`, `gemini-3.5-transcribe-live`): a one-time
-  ticket for SamuraiAI's `/ws/speech-live` relay. The app streams 16 kHz PCM16 as `realtimeInput`
+  ticket for SamuraiAI's `speech-live` relay. The app streams 16 kHz PCM16 as `realtimeInput`
   and sends `audioStreamEnd` when stopped. Vertex AI detects the turns itself; the app sends audio
   only around speech (silence is skipped after 2 seconds, with 300 ms of pre-roll when speech
   resumes) and drops well-known made-up sentences that stand alone ("ご視聴ありがとうございました").
@@ -166,6 +178,9 @@ instruction field and tap again to stop. SamuraiAI answers
   `VERBATIM` mode each turn is inserted as it completes.
 - **OpenAI** (`provider: "openai"`, `gpt-live-transcribe`): an ephemeral key. The app connects to
   OpenAI with the key as a WebSocket subprotocol and streams 24 kHz PCM16 straight to it.
+
+- **Browser** (the default of SamuraiAI) has no counterpart in apps: the server answers 409 and the
+  panel asks to choose Gemini or OpenAI in Settings → Voice input.
 
 The interim transcript is shown faintly under the field and committed sentences are appended to it
 (a space is added only between ASCII words). Register the provider's credentials in SamuraiAI
@@ -191,6 +206,8 @@ the native module.
    [features]
    voice = ["masamune-whisker-ai-debugger/voice"]
    ```
+
+   SamuraiAI enables this feature by itself for on-device builds of the dev and test flavors.
 
 2. Run development builds with it (`whisker run ios --features voice`, the same for `android`;
    `cargo run --bin whisker-config --features whisker-config -- ios --features voice` to only
@@ -299,6 +316,8 @@ let config = ai_debugger_config!(flavor)
 | `ai_debugger_auth_{schema_version,state,identity,restore_state,boot_state,boot_id,login_count}` | 1×1 observation nodes whose label is the value, present while collapsed |
 | `AI Debugger auth unknown\|authenticated\|unauthenticated` | 1×1 node inside the panel when debug login is configured |
 | `AIデバッガー指示入力`, `スクリーンショット`, `設定`, `送信`, `Mode <mode>`, `Model <model>` | Prompt panel |
+| `プロジェクト <name>` (disabled), `AIの選択 <name>`, `AI <name>` | Project, AI selector and the rows of its open list |
+| `ファイルを添付`, `スクリーンショットを削除`, `<file name>を削除` | Attachments |
 | `AI debugger voice input` | Microphone button (feature `voice`) |
 | `デバッグログイン メールアドレス` / `パスワード` / `実行`, `デバッグ匿名ログイン実行`, `デバッグアカウントログイン <alias or id>` | Login panel |
 | `デバッグ課金 商品選択` (1×1 node before the product chips), `デバッグ強制課金実行`, `課金解除 <id>` | Purchase panel |

@@ -21,7 +21,7 @@ use crate::config::{AiDebugConfigError, AiDebugSpawner, AiDebuggerConfig};
 use crate::redact::{redact, truncate};
 use crate::settings::{AiDebugSettings, settings_key};
 use crate::transport::AiDebugError;
-use crate::types::{AiDebugContextSnapshot, AiDebugModel, AiDebugPermissionMode};
+use crate::types::{AiDebugContextSnapshot, AiDebugFile, AiDebugModel, AiDebugPermissionMode};
 use crate::voice::protocol::AiDebugSpeechToken;
 
 /// Log target of the debugger's own diagnostics; the logger adapter ignores it so failures do
@@ -32,6 +32,9 @@ pub(crate) const LOG_TARGET: &str = "masamune_whisker_ai_debugger";
 pub const MODEL_LOAD_TRACE_PREFIX: &str = "masamune.model.load|";
 /// Trace prefix of visible progress indicators (`masamune-whisker-ui`).
 pub const INDICATOR_TRACE_PREFIX: &str = "masamune.indicator.show|";
+
+/// Screenshots and files of one instruction (the server's limit).
+pub(crate) const MAX_ATTACHMENTS: usize = 10;
 
 const INCIDENT_BURST_WINDOW: Duration = Duration::from_secs(1);
 const MAX_LOGS: usize = 200;
@@ -98,6 +101,7 @@ struct State {
     started_at: DateTime<Utc>,
     settings: AiDebugSettings,
     settings_loaded: bool,
+    project_name: Option<String>,
     registration: Option<SharedResult>,
     heartbeat: Option<SharedResult>,
     end: Option<Shared<LocalBoxFuture<'static, ()>>>,
@@ -158,6 +162,7 @@ impl AiDebugController {
                 started_at: Utc::now(),
                 settings,
                 settings_loaded: false,
+                project_name: None,
                 registration: None,
                 heartbeat: None,
                 end: None,
@@ -191,6 +196,12 @@ impl AiDebugController {
 
     pub fn project_id(&self) -> &str {
         &self.0.config.project_id
+    }
+
+    /// Name of the SamuraiAI project the sessions are created in, once the run is registered.
+    /// `None` before that and when the server does not tell it.
+    pub fn project_name(&self) -> Option<String> {
+        self.0.state.borrow().project_name.clone()
     }
 
     /// Whether the overlay shows the voice input button: the crate was built with the `voice`
@@ -365,19 +376,26 @@ impl AiDebugController {
             let state = self.0.state.borrow();
             (state.run_id.clone(), state.started_at)
         };
-        self.post(
-            "/api/app-debug/runs",
-            json!({
-                "runId": run_id,
-                "projectId": self.0.config.project_id,
-                "platform": platform_name(),
-                "flavor": "debug",
-                "startedAt": iso(started_at),
-                "maxSessionsPerHour": self.0.config.max_sessions_per_hour,
-            }),
-        )
-        .await
-        .map(|_| ())
+        let answer = self
+            .post(
+                "/api/app-debug/runs",
+                json!({
+                    "runId": run_id,
+                    "projectId": self.0.config.project_id,
+                    "platform": platform_name(),
+                    "flavor": "debug",
+                    "startedAt": iso(started_at),
+                    "maxSessionsPerHour": self.0.config.max_sessions_per_hour,
+                }),
+            )
+            .await?;
+        let name = answer
+            .get("project")
+            .and_then(|project| project.get("name"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty());
+        self.0.state.borrow_mut().project_name = name.map(str::to_owned);
+        Ok(())
     }
 
     /// Resumes progress indicator monitoring and sends a heartbeat now and then every
@@ -583,12 +601,54 @@ impl AiDebugController {
             .to_owned())
     }
 
+    /// Uploads a file of any type (up to 100 MB) and returns the stored name.
+    pub async fn upload_file(&self, file: &AiDebugFile) -> Result<String, AiDebugError> {
+        if !self.enabled() {
+            return Ok(String::new());
+        }
+        self.register().await?;
+        let (base, api_key) = self.server()?;
+        let mime = file.mime.as_deref().unwrap_or("application/octet-stream");
+        let headers = vec![
+            ("content-type".to_owned(), mime.to_owned()),
+            ("x-api-key".to_owned(), api_key),
+            ("x-asset-filename".to_owned(), encode_component(&file.name)),
+        ];
+        let url = format!("{base}/api/app-debug/runs/{}/files", self.run_id());
+        let result = self
+            .0
+            .config
+            .transport
+            .upload(url, headers, file.path.clone())
+            .await?;
+        result
+            .get("file")
+            .and_then(|f| f.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| AiDebugError::Transport("the server did not store the file".into()))
+    }
+
     /// Sends an instruction with up to 10 screenshots (PNG bytes) and returns the session id.
     /// `model` / `permission_mode` default to the manual settings.
     pub async fn send(
         &self,
         instruction: &str,
         screenshots: &[Vec<u8>],
+        model: Option<AiDebugModel>,
+        permission_mode: Option<AiDebugPermissionMode>,
+    ) -> Result<Option<String>, AiDebugError> {
+        self.send_with_files(instruction, screenshots, &[], model, permission_mode)
+            .await
+    }
+
+    /// [`Self::send`] with files of any type. Screenshots and files together are limited to 10;
+    /// further files are not sent.
+    pub async fn send_with_files(
+        &self,
+        instruction: &str,
+        screenshots: &[Vec<u8>],
+        files: &[AiDebugFile],
         model: Option<AiDebugModel>,
         permission_mode: Option<AiDebugPermissionMode>,
     ) -> Result<Option<String>, AiDebugError> {
@@ -600,11 +660,18 @@ impl AiDebugController {
         self.register().await?;
         self.flush_logs().await;
         let mut names = Vec::new();
-        for image in screenshots.iter().take(10) {
+        for image in screenshots.iter().take(MAX_ATTACHMENTS) {
             let name = self.upload(image, None).await?;
             if !name.is_empty() {
                 names.push(name);
             }
+        }
+        let mut file_names = Vec::new();
+        for file in files
+            .iter()
+            .take(MAX_ATTACHMENTS.saturating_sub(screenshots.len()))
+        {
+            file_names.push(self.upload_file(file).await?);
         }
         let mut body = Map::new();
         body.insert(
@@ -612,6 +679,9 @@ impl AiDebugController {
             truncate(&redact(instruction), 16000).into(),
         );
         body.insert("screenshotNames".into(), json!(names));
+        if !file_names.is_empty() {
+            body.insert("fileNames".into(), json!(file_names));
+        }
         if let Some(provider) = &settings.provider {
             body.insert("provider".into(), provider.clone().into());
         }
@@ -1027,6 +1097,20 @@ impl AiDebugController {
         if !self.enabled() {
             return Ok(Map::new());
         }
+        let (base, api_key) = self.server()?;
+        let headers = vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("x-api-key".to_owned(), api_key),
+        ];
+        self.0
+            .config
+            .transport
+            .post(format!("{base}{path}"), headers, body)
+            .await
+    }
+
+    /// Base URL and API key, or what is missing from the configuration.
+    fn server(&self) -> Result<(&str, String), AiDebugError> {
         let config = &self.0.config;
         if config.project_id.is_empty() {
             return Err(AiDebugError::Config(
@@ -1044,15 +1128,21 @@ impl AiDebugController {
                 "the AI debugger API key is not configured".into(),
             ));
         }
-        let headers = vec![
-            ("content-type".to_owned(), "application/json".to_owned()),
-            ("x-api-key".to_owned(), config.api_key.clone()),
-        ];
-        config
-            .transport
-            .post(format!("{base}{path}"), headers, body)
-            .await
+        Ok((base, config.api_key.clone()))
     }
+}
+
+/// `encodeURIComponent`: header values must be ASCII, file names are not.
+fn encode_component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// The report queue while a task handles it; returned to the controller when dropped.
@@ -1121,6 +1211,15 @@ mod tests {
         let b = create_run_id();
         assert!(a.starts_with("app-"));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn file_names_are_percent_encoded() {
+        assert_eq!(
+            encode_component("設計 v1.pdf"),
+            "%E8%A8%AD%E8%A8%88%20v1.pdf"
+        );
+        assert_eq!(encode_component("a\r\nb%"), "a%0D%0Ab%25");
     }
 
     #[test]
