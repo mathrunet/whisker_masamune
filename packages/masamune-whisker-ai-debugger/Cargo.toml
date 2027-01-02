@@ -48,6 +48,7 @@ whisker-input.workspace = true
 whisker-image.workspace = true
 whisker-icons.workspace = true
 whisker-local-store.workspace = true
+whisker-keyboard.workspace = true
 whisker-safe-area.workspace = true
 masamune-whisker-logger.workspace = true
 masamune-whisker-view-capture.workspace = true
