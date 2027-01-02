@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.28
+
+- **NEW** `masamune-whisker-ai-debugger`: the button and the panel are placed like the AI debugger built into SamuraiAI. The button starts at the top right (it was at the top left) and stays while the panel is open; the panel opens below it (above it in the lower half of the screen), and tapping the button again closes it. Drag the button to move both; the title row no longer drags. Both have a shadow.
+- **NEW** `masamune-whisker-ai-debugger`: the on-screen keyboard no longer covers the panel (adds `whisker-keyboard`).
+- **BREAKING** `masamune-whisker-ai-debugger`: while the panel is open the button has the identifier `ai_debugger_toggle` and the label `AI Debuggerを折りたたむ` instead of `ai_debugger_open` / `AI Debuggerを開く`. UI tests that swipe the button away from the top left corner no longer need to.
+
 ## 0.14.27
 
 - **NEW** `masamune-whisker-file-picker`: pick files of any type with the system document picker (iOS `UIDocumentPickerViewController`, Android Storage Access Framework). Copies go to the app's cache, files above `max_bytes` are skipped and reported, and no permission is needed.

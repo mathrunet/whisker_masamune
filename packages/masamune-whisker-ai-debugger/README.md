@@ -81,8 +81,9 @@ captures the whole app. Screenshots use `masamune-whisker-view-capture` (Android
 
 ## What it does
 
-- **Panel**: tap the button to open it, long-press to take a screenshot and open it, drag to move
-  it (the panel moves by its title row). The panel looks like the AI debugger built into
+- **Panel**: tap the button to open or close it, long-press to take a screenshot and open it, drag
+  the button to move both. The button starts at the top right; the panel opens below it, or above
+  it in the lower half of the screen. The panel looks like the AI debugger built into
   SamuraiAI. Its first selector shows the project the session is created in; it is always disabled
   because the server decides the project (`AiDebugController::project_name`). The second one picks
   the AI (`自動` or one of `providers`) and is saved with the settings. Type an instruction, attach
@@ -309,7 +310,8 @@ let config = ai_debugger_config!(flavor)
 
 | Identifier / label | Element |
 |---|---|
-| `ai_debugger_open` / `AI Debuggerを開く` | Floating button |
+| `ai_debugger_open` / `AI Debuggerを開く` | Floating button while the panel is closed |
+| `ai_debugger_toggle` / `AI Debuggerを折りたたむ` | Floating button while the panel is open |
 | `ai_debugger_close` / `閉じる` | Close button of the panel |
 | `ai_debugger_auth_login` / `ai_debugger_auth_logout` (label `AIデバッガー認証`) | Login / logout button |
 | `ai_debugger_auth_account_<alias or account_N>` | Account row (left out for invalid or duplicate aliases) |

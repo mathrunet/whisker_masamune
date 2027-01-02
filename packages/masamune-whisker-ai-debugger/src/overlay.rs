@@ -14,8 +14,8 @@ use masamune_whisker_file_picker::{PickedFile, pick_files};
 use masamune_whisker_view_capture::ViewCapture;
 use regex::Regex;
 use whisker::css::{
-    AlignItems, Border, Color, Display, FlexDirection, FlexWrap, FontWeight, JustifyContent,
-    Overflow, PositionKind, TextOverflow, WhiteSpace,
+    AlignItems, Border, BoxShadow, Color, Display, FlexDirection, FlexWrap, FontWeight,
+    JustifyContent, Overflow, PositionKind, TextOverflow, WhiteSpace,
 };
 use whisker::event::{CustomEvent, TouchEvent};
 use whisker::prelude::*;
@@ -25,6 +25,7 @@ use whisker::{
 use whisker_icons::{Icon, lucide};
 use whisker_image::Image;
 use whisker_input::{AutoCapitalize, Input, KeyboardType};
+use whisker_keyboard::keyboard_height;
 use whisker_safe_area::safe_area_insets;
 
 use crate::config::AiDebugSpawner;
@@ -38,12 +39,19 @@ use crate::types::{
 use crate::visibility::{hide_for_launch, is_hidden_for_launch};
 
 const TOGGLE_SIZE: f32 = 48.0;
+/// First place of the button: from the right edge and from the top of the safe area.
+const TOGGLE_RIGHT: f32 = 8.0;
+const TOGGLE_TOP: f32 = 64.0;
+/// Between the button, the panel and the edges of the screen.
+const PANEL_GAP: f32 = 8.0;
 const CONTROL_SIZE: f32 = 36.0;
 const ICON_SIZE: &str = "16";
 const PANEL_MAX_WIDTH: f32 = 384.0;
 const PANEL_FALLBACK_WIDTH: f32 = 344.0;
 /// Header, project and AI selectors, a five-line input and the bottom bar.
 const PANEL_HEIGHT: f32 = 344.0;
+/// How much the input gives up before the panel covers the button.
+const PANEL_SHRINK: f32 = 40.0;
 /// Top of the AI list: the header and both selectors.
 const PROVIDER_LIST_TOP: f32 = 142.0;
 const PROVIDER_LIST_MAX_HEIGHT: f32 = 190.0;
@@ -237,7 +245,8 @@ impl Project {
 #[derive(Clone, Copy)]
 struct Ui {
     expanded: RwSignal<bool>,
-    position: RwSignal<(f32, f32)>,
+    /// Where the button was dragged to; `None` is the top right corner.
+    position: RwSignal<Option<(f32, f32)>>,
     screen: RwSignal<(f32, f32)>,
     view: RwSignal<PanelView>,
     request_type: RwSignal<RequestType>,
@@ -297,7 +306,7 @@ impl Ctx {
 /// Renders only `children` outside [`masamune_whisker_logger::Flavor::Dev`] and
 /// [`masamune_whisker_logger::Flavor::Test`] debug builds, unless the configuration is hosted
 /// ([`crate::AiDebuggerConfig::hosted`]). When enabled it adds the
-/// floating button (tap: open, long press: screenshot and open, drag: move), the panel and the
+/// floating button (tap: open or close, long press: screenshot and open, drag: move), the panel and the
 /// `ai_debugger_auth_*` observation nodes, attaches the controller (breadcrumbs, incidents,
 /// heartbeat) and captures `children` for screenshots (Android and iOS).
 ///
@@ -329,7 +338,7 @@ pub fn ai_debugger(controller: AiDebugController, children: Children) -> Element
     let settings = controller.settings();
     let ui = Ui {
         expanded: signal(false),
-        position: signal((16.0, 80.0)),
+        position: signal(None),
         screen: signal((0.0, 0.0)),
         view: signal(PanelView::Prompt),
         request_type: signal(RequestType::BugFix),
@@ -750,27 +759,6 @@ fn auth_observation(ctx: Ctx) -> Element {
 
 // ---- Floating button / panel ------------------------------------------------------------------
 
-fn panel_size(ui: &Ui) -> (f32, f32) {
-    let (width, height) = ui.screen.get();
-    let insets = safe_area_insets().get();
-    // The screen size is unknown (0) until the first metrics arrive.
-    let available = if width > 0.0 {
-        (width - insets.leading as f32 - insets.trailing as f32 - 16.0).max(160.0)
-    } else {
-        PANEL_FALLBACK_WIDTH
-    };
-    let wanted = panel_height(ui.has_tools, ui.attachments.with(|a| !a.is_empty()));
-    let room = height - insets.top as f32 - insets.bottom as f32 - 16.0;
-    (
-        available.min(PANEL_MAX_WIDTH),
-        if height > 0.0 {
-            wanted.min(room.max(240.0))
-        } else {
-            wanted
-        },
-    )
-}
-
 fn panel_height(tools: bool, attachments: bool) -> f32 {
     let mut height = PANEL_HEIGHT;
     if tools {
@@ -782,34 +770,18 @@ fn panel_height(tools: bool, attachments: bool) -> f32 {
     height
 }
 
-fn item_size(ui: &Ui) -> (f32, f32) {
-    if ui.expanded.get() {
-        panel_size(ui)
-    } else {
-        (TOGGLE_SIZE, TOGGLE_SIZE)
-    }
-}
-
-/// Keeps `position` inside the safe area of the screen (when the screen size is known), `margin`
-/// away from its edges.
-fn clamp(
-    position: (f32, f32),
-    screen: (f32, f32),
-    item: (f32, f32),
-    insets: (f32, f32, f32, f32),
-    margin: f32,
-) -> (f32, f32) {
-    let axis = |value: f32, start: f32, size: f32, end: f32, item: f32| {
-        let min = start + margin;
+/// Keeps the button at `position` inside the safe area of the screen (when its size is known).
+fn clamp(position: (f32, f32), screen: (f32, f32), insets: (f32, f32, f32, f32)) -> (f32, f32) {
+    let axis = |value: f32, start: f32, size: f32, end: f32| {
         if size <= 0.0 {
-            return value.max(min);
+            return value.max(start);
         }
-        value.clamp(min, (size - end - margin - item).max(min))
+        value.clamp(start, (size - end - TOGGLE_SIZE).max(start))
     };
     let (left, top, right, bottom) = insets;
     (
-        axis(position.0, left, screen.0, right, item.0),
-        axis(position.1, top, screen.1, bottom, item.1),
+        axis(position.0, left, screen.0, right),
+        axis(position.1, top, screen.1, bottom),
     )
 }
 
@@ -824,28 +796,111 @@ fn insets() -> (f32, f32, f32, f32) {
     )
 }
 
-/// Where the button or the panel is drawn for `position`. Opening the panel near an edge does not
-/// change `position`, so the button returns to its place.
-fn placed(ui: &Ui, position: (f32, f32)) -> (f32, f32) {
-    let margin = if ui.expanded.get() { 8.0 } else { 0.0 };
-    clamp(position, ui.screen.get(), item_size(ui), insets(), margin)
+/// Top left of the button for the dragged `position`, or the first place of the button.
+fn button_position(
+    position: Option<(f32, f32)>,
+    screen: (f32, f32),
+    insets: (f32, f32, f32, f32),
+) -> (f32, f32) {
+    let (left, top, right, _) = insets;
+    let position = position.unwrap_or_else(|| {
+        let x = if screen.0 > 0.0 {
+            screen.0 - right - TOGGLE_RIGHT - TOGGLE_SIZE
+        } else {
+            left + TOGGLE_RIGHT
+        };
+        (x, top + TOGGLE_TOP)
+    });
+    clamp(position, screen, insets)
 }
 
-/// Touch position and item position when a drag started.
+fn placed_button(ui: &Ui) -> (f32, f32) {
+    button_position(ui.position.get(), ui.screen.get(), insets())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Rect {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+/// The panel's place, as in SamuraiAI: right-aligned with the button, above it when the button is
+/// in the lower half of the screen and below it otherwise. Where the room there is too small for
+/// the `wanted` height, the panel shrinks a little and then covers the button. The on-screen
+/// `keyboard` never covers the panel.
+fn panel_rect(
+    button: (f32, f32),
+    screen: (f32, f32),
+    insets: (f32, f32, f32, f32),
+    keyboard: f32,
+    wanted: f32,
+) -> Rect {
+    let (left, top, right, bottom) = insets;
+    let below = button.1 + TOGGLE_SIZE + PANEL_GAP;
+    // The screen size is unknown (0) until the first metrics arrive.
+    if screen.0 <= 0.0 || screen.1 <= 0.0 {
+        return Rect {
+            left: left + PANEL_GAP,
+            top: below,
+            width: PANEL_FALLBACK_WIDTH,
+            height: wanted,
+        };
+    }
+    let width = (screen.0 - left - right - PANEL_GAP * 2.0).clamp(160.0, PANEL_MAX_WIDTH);
+    let min_left = left + PANEL_GAP;
+    let max_left = (screen.0 - right - PANEL_GAP - width).max(min_left);
+    let min_top = top + PANEL_GAP;
+    let end = screen.1 - bottom.max(keyboard) - PANEL_GAP;
+    let above = button.1 > screen.1 / 2.0;
+    let room = if above {
+        button.1 - PANEL_GAP - min_top
+    } else {
+        end - below
+    };
+    let height = wanted
+        .min(room.max(wanted - PANEL_SHRINK))
+        .min((end - min_top).max(0.0));
+    let wanted_top = if above {
+        button.1 - PANEL_GAP - height
+    } else {
+        below
+    };
+    Rect {
+        left: (button.0 + TOGGLE_SIZE - width).clamp(min_left, max_left),
+        top: wanted_top.clamp(min_top, (end - height).max(min_top)),
+        width,
+        height,
+    }
+}
+
+fn placed_panel(ui: &Ui) -> Rect {
+    panel_rect(
+        placed_button(ui),
+        ui.screen.get(),
+        insets(),
+        keyboard_height().get() as f32,
+        panel_height(ui.has_tools, ui.attachments.with(|a| !a.is_empty())),
+    )
+}
+
+/// Touch position and button position when a drag started.
 type DragStart = Option<(f64, f64, f32, f32)>;
 
-/// Moves the button or panel with touch drags; `dragged` suppresses the tap that ends a drag.
+/// Moves the button (and the panel next to it) with touch drags; `handled` suppresses the tap that
+/// ends a drag or a long press.
 #[derive(Clone, Default)]
 struct Drag {
     start: Rc<Cell<DragStart>>,
-    dragged: Rc<Cell<bool>>,
+    handled: Rc<Cell<bool>>,
 }
 
 impl Drag {
     fn start(&self, ui: Ui, event: &TouchEvent) {
-        let (x, y) = placed(&ui, ui.position.get_untracked());
+        let (x, y) = placed_button(&ui);
         self.start.set(Some((event.detail.x, event.detail.y, x, y)));
-        self.dragged.set(false);
+        self.handled.set(false);
     }
 
     fn moved(&self, ui: Ui, event: &TouchEvent) {
@@ -853,11 +908,15 @@ impl Drag {
             return;
         };
         let (dx, dy) = (event.detail.x - touch_x, event.detail.y - touch_y);
-        if !self.dragged.get() && dx.abs() < 6.0 && dy.abs() < 6.0 {
+        if !self.handled.get() && dx.abs() < 6.0 && dy.abs() < 6.0 {
             return;
         }
-        self.dragged.set(true);
-        ui.position.set(placed(&ui, (x + dx as f32, y + dy as f32)));
+        self.handled.set(true);
+        ui.position.set(Some(clamp(
+            (x + dx as f32, y + dy as f32),
+            ui.screen.get(),
+            insets(),
+        )));
     }
 
     fn end(&self) {
@@ -868,26 +927,45 @@ impl Drag {
 #[component]
 fn floating(ctx: Ctx) -> Element {
     let ui = ctx.ui;
-    let style = computed(move || {
-        let (x, y) = placed(&ui, ui.position.get());
-        let (width, height) = item_size(&ui);
-        css!(position: PositionKind::Absolute, z_index: 1500)
-            .left(px(x))
-            .top(px(y))
-            .width(px(width))
-            .height(px(height))
+    let button_style = computed(move || {
+        let (x, y) = placed_button(&ui);
+        css!(
+            position: PositionKind::Absolute,
+            z_index: 1500,
+            width: px(TOGGLE_SIZE),
+            height: px(TOGGLE_SIZE),
+            border_radius: px(TOGGLE_SIZE / 2.0),
+            opacity: 0.7,
+        )
+        .left(px(x))
+        .top(px(y))
+        .box_shadows([shadow(4.0, 6.0, -1.0), shadow(2.0, 4.0, -2.0)])
+    });
+    let panel_style = computed(move || {
+        let rect = placed_panel(&ui);
+        css!(position: PositionKind::Absolute, z_index: 1501, border_radius: px(12))
+            .left(px(rect.left))
+            .top(px(rect.top))
+            .width(px(rect.width))
+            .height(px(rect.height))
+            .box_shadows([shadow(20.0, 25.0, -5.0), shadow(8.0, 10.0, -6.0)])
     });
     render! {
-        View(style: style) {
-            Show(when: move || ui.expanded.get(), fallback: {
-                        move || render! { Toggle(ctx: ctx) }
-            }) {
-                Panel(ctx: ctx)
+        Fragment {
+            View(style: button_style) {
+                Toggle(ctx: ctx)
+            }
+            Show(when: move || ui.expanded.get()) {
+                View(style: panel_style) {
+                    Panel(ctx: ctx)
+                }
             }
         }
     }
 }
 
+/// The button stays while the panel is open. `ai_debugger_open` is its identifier only while the
+/// panel is closed, so automation never closes the panel with it.
 #[component]
 fn toggle(ctx: Ctx) -> Element {
     let ui = ctx.ui;
@@ -907,7 +985,12 @@ fn toggle(ctx: Ctx) -> Element {
     let on_tap = {
         let drag = drag.clone();
         move |_: TouchEvent| {
-            if !drag.dragged.get() {
+            if drag.handled.get() {
+                return;
+            }
+            if ui.expanded.get_untracked() {
+                collapse(ui);
+            } else {
                 ui.expanded.set(true);
             }
         }
@@ -915,17 +998,25 @@ fn toggle(ctx: Ctx) -> Element {
     let on_longpress = {
         let drag = drag.clone();
         move |_: TouchEvent| {
-            if !drag.dragged.get() {
+            if !drag.handled.replace(true) && !ui.expanded.get_untracked() {
                 capture_screenshot(&ctx, true);
             }
         }
     };
+    let accessibility = computed(move || {
+        let (identifier, label) = if ui.expanded.get() {
+            ("ai_debugger_toggle", "AI Debuggerを折りたたむ")
+        } else {
+            ("ai_debugger_open", "AI Debuggerを開く")
+        };
+        Accessibility::new()
+            .identifier(identifier)
+            .label(label)
+            .role(AccessibilityRole::Button)
+    });
     render! {
         View(
-            accessibility: Accessibility::new()
-                .identifier("ai_debugger_open")
-                .label("AI Debuggerを開く")
-                .role(AccessibilityRole::Button),
+            accessibility: accessibility,
             style: css!(
                 width: px(TOGGLE_SIZE),
                 height: px(TOGGLE_SIZE),
@@ -934,7 +1025,6 @@ fn toggle(ctx: Ctx) -> Element {
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 background_color: CARD_COLOR,
-                opacity: 0.7,
             ).border(line(LINE_COLOR)),
             on_touchstart_catch: on_touchstart,
             on_touchmove_catch: on_touchmove,
@@ -945,6 +1035,13 @@ fn toggle(ctx: Ctx) -> Element {
             Icon(svg: lucide::Sparkles, color: SUB_TEXT_HEX, size: "24")
         }
     }
+}
+
+/// Closes the panel; it opens with the prompt the next time. Unmounting the prompt panel cancels
+/// the voice input.
+fn collapse(ui: Ui) {
+    ui.view.set(PanelView::Prompt);
+    ui.expanded.set(false);
 }
 
 /// Reads the app's login state; `None` when there is no debug login.
@@ -1013,22 +1110,11 @@ fn panel(ctx: Ctx) -> Element {
     }
 }
 
-/// Title row, which drags the panel: the close button, the title and the settings button, or
+/// Title row: the close button, the title and the settings button, or
 /// the back button, the title and the close button in the other views.
 #[component]
 fn panel_header(ctx: Ctx, title: &'static str, #[prop(default = false)] back: bool) -> Element {
     let ui = ctx.ui;
-    let drag = Drag::default();
-    let on_touchstart = {
-        let drag = drag.clone();
-        move |event: TouchEvent| drag.start(ui, &event)
-    };
-    let on_touchmove = {
-        let drag = drag.clone();
-        move |event: TouchEvent| drag.moved(ui, &event)
-    };
-    let on_touchend = move |_: TouchEvent| drag.end();
-    // Collapsing unmounts the prompt panel, whose cleanup cancels the voice input.
     let close = render! {
         View(
             accessibility: Accessibility::new()
@@ -1036,10 +1122,7 @@ fn panel_header(ctx: Ctx, title: &'static str, #[prop(default = false)] back: bo
                 .label("閉じる")
                 .role(AccessibilityRole::Button),
             style: icon_button(),
-            on_tap: move |_| {
-                ui.view.set(PanelView::Prompt);
-                ui.expanded.set(false);
-            },
+            on_tap: move |_| collapse(ui),
         ) {
             Icon(svg: lucide::X, color: TEXT_HEX, size: ICON_SIZE)
         }
@@ -1087,12 +1170,9 @@ fn panel_header(ctx: Ctx, title: &'static str, #[prop(default = false)] back: bo
                 align_items: AlignItems::Center,
                 gap: px(12),
             ).border_bottom(line(LINE_COLOR)),
-            on_touchstart: on_touchstart,
-            on_touchmove: on_touchmove,
-            on_touchend: on_touchend,
         ) {
             Fragment { {leading} }
-            Text(value: title, style: fill_line(label(TEXT_COLOR, 16.0, true)))
+            Text(value: title, style: fill_line(label(TEXT_COLOR, 16.0, false).font_weight(FontWeight::Numeric(600))))
             Fragment { {trailing} }
         }
     }
@@ -1270,11 +1350,11 @@ fn prompt_panel(ctx: Ctx) -> Element {
             display: Display::Flex,
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: px(if panel_size(&ui).0 >= 372.0 { 8 } else { 4 }),
+            gap: px(if placed_panel(&ui).width >= 372.0 { 8 } else { 4 }),
             background_color: BACKGROUND_COLOR,
         )
     });
-    let send_text = move || panel_size(&ui).0 >= 340.0;
+    let send_text = move || placed_panel(&ui).width >= 340.0;
     load_project(&ctx);
     on_cleanup(move || ui.provider_list.set(false));
     render! {
@@ -1443,6 +1523,20 @@ fn provider_list(ctx: Ctx) -> Element {
     let choices: Vec<Option<String>> = std::iter::once(None)
         .chain(ctx.controller().providers().iter().cloned().map(Some))
         .collect();
+    // Stays inside a panel that had to shrink.
+    let list_style = computed(move || {
+        let room = placed_panel(&ui).height - PROVIDER_LIST_TOP - PANEL_GAP;
+        css!(
+            position: PositionKind::Absolute,
+            top: px(PROVIDER_LIST_TOP),
+            left: px(8),
+            right: px(8),
+            border_radius: px(8),
+            background_color: CARD_COLOR,
+        )
+        .max_height(px(room.clamp(CONTROL_SIZE, PROVIDER_LIST_MAX_HEIGHT)))
+        .border(line(FRAME_COLOR))
+    });
     render! {
         View(
             style: css!(
@@ -1452,15 +1546,7 @@ fn provider_list(ctx: Ctx) -> Element {
             ),
             on_tap_catch: move |_| ui.provider_list.set(false),
         ) {
-            ScrollView(style: css!(
-                position: PositionKind::Absolute,
-                top: px(PROVIDER_LIST_TOP),
-                left: px(8),
-                right: px(8),
-                max_height: px(PROVIDER_LIST_MAX_HEIGHT),
-                border_radius: px(8),
-                background_color: CARD_COLOR,
-            ).border(line(FRAME_COLOR))) {
+            ScrollView(style: list_style) {
                 ForEach(
                     each: move || choices.clone(),
                     key: |provider: &Option<String>| provider.clone().unwrap_or_default(),
@@ -2798,6 +2884,17 @@ fn button_a11y(label: &str) -> Accessibility {
         .role(AccessibilityRole::Button)
 }
 
+/// A black 10 % `box-shadow`, as Tailwind's `shadow-md` and `shadow-xl`.
+fn shadow(y: f32, blur: f32, spread: f32) -> BoxShadow {
+    BoxShadow::outer(
+        px(0),
+        px(y),
+        px(blur),
+        px(spread),
+        Color::rgba(0, 0, 0, 0.1),
+    )
+}
+
 fn line(color: Color) -> Border {
     Border::new().width(px(1)).solid().color(color)
 }
@@ -3102,25 +3199,65 @@ mod tests {
         assert_eq!(full.len(), MAX_ATTACHMENTS);
     }
 
+    const INSETS: (f32, f32, f32, f32) = (0.0, 47.0, 0.0, 34.0);
+    const SCREEN: (f32, f32) = (360.0, 740.0);
+
     #[test]
-    fn positions_stay_inside_the_safe_area() {
-        let insets = (0.0, 47.0, 0.0, 34.0);
-        let screen = (360.0, 740.0);
-        let button = (TOGGLE_SIZE, TOGGLE_SIZE);
-        let place = |position, item, margin| clamp(position, screen, item, insets, margin);
-        assert_eq!(place((16.0, 80.0), button, 0.0), (16.0, 80.0));
-        assert_eq!(place((-5.0, 0.0), button, 0.0), (0.0, 47.0));
-        assert_eq!(
-            place((999.0, 999.0), button, 0.0),
-            (312.0, 740.0 - 34.0 - 48.0)
-        );
-        // The open panel keeps its distance from both edges.
-        assert_eq!(place((16.0, 80.0), (344.0, 344.0), 8.0), (8.0, 80.0));
+    fn the_button_starts_at_the_top_right_and_stays_on_screen() {
+        let place = |position| button_position(position, SCREEN, INSETS);
+        assert_eq!(place(None), (304.0, 111.0));
+        assert_eq!(place(Some((16.0, 80.0))), (16.0, 80.0));
+        assert_eq!(place(Some((-5.0, 0.0))), (0.0, 47.0));
+        assert_eq!(place(Some((999.0, 999.0))), (312.0, 658.0));
         // Unknown screen size.
+        assert_eq!(button_position(None, (0.0, 0.0), INSETS), (8.0, 111.0));
+    }
+
+    #[test]
+    fn the_panel_opens_next_to_the_button() {
+        let rect = |button, keyboard, wanted| panel_rect(button, SCREEN, INSETS, keyboard, wanted);
+        // Below the button, aligned with its right edge but inside the margins.
+        let open = rect((304.0, 111.0), 0.0, 344.0);
         assert_eq!(
-            clamp((999.0, 80.0), (0.0, 0.0), button, insets, 0.0),
-            (999.0, 80.0)
+            open,
+            Rect {
+                left: 8.0,
+                top: 167.0,
+                width: 344.0,
+                height: 344.0
+            }
         );
+        // Above a button in the lower half.
+        let above = rect((304.0, 600.0), 0.0, 344.0);
+        assert_eq!(above.top + above.height, 592.0);
+        // Wide screens.
+        let wide = panel_rect(
+            (700.0, 64.0),
+            (1024.0, 768.0),
+            (0.0, 0.0, 0.0, 0.0),
+            0.0,
+            344.0,
+        );
+        assert_eq!((wide.left, wide.width), (364.0, PANEL_MAX_WIDTH));
+    }
+
+    #[test]
+    fn the_panel_stays_between_the_safe_area_and_the_keyboard() {
+        for x in [0.0, 150.0, 312.0] {
+            for y in [47.0, 300.0, 369.0, 371.0, 658.0] {
+                for keyboard in [0.0, 300.0, 400.0] {
+                    for wanted in [344.0, 461.0] {
+                        let rect = panel_rect((x, y), SCREEN, INSETS, keyboard, wanted);
+                        assert!(rect.left >= 8.0 && rect.left + rect.width <= 352.0);
+                        assert!(rect.top >= 55.0, "{rect:?}");
+                        let end = 740.0 - keyboard.max(34.0) - 8.0;
+                        assert!(rect.top + rect.height <= end + 0.01, "{rect:?}");
+                        let full = (end - 55.0).min(wanted - PANEL_SHRINK);
+                        assert!(rect.height >= full, "{rect:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
